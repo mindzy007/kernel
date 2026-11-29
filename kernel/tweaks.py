@@ -20,9 +20,39 @@ def set_reg(root, path, name, value):
         winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, value)
 
 
+CURRENT = {"log": None, "label": ""}  # what is running right now, so every command can report its progress
+
+
+def use_log(log, label=""):
+    """Tell the command helpers which tweak is running. Its log can carry a .progress(fraction, text) callback
+    (fraction 0-1; None keeps the bar and only changes the text; -2 shows a moving, endless bar)."""
+    CURRENT["log"], CURRENT["label"] = log, label
+
+
+def _progress_hooks():
+    progress = getattr(CURRENT["log"], "progress", None)
+    if not progress:
+        return None, None
+    label = CURRENT["label"] or "Working"
+    began, state = time.monotonic(), {"pct": -1.0}
+
+    def on_percent(pct):  # the tool prints its own percentage (DISM and SFC do): show the real thing
+        if abs(pct - state["pct"]) >= 0.5:
+            state["pct"] = pct
+            progress(pct / 100, f"{label} · {pct:.0f}%")
+
+    def on_wait(silent):  # no percentage at all and not finished after a couple of seconds: an endless bar
+        took = int(time.monotonic() - began)
+        if state["pct"] < 0 and took >= 2:
+            progress(-2.0, f"{label} · working · {took // 60}:{took % 60:02d}")
+    return on_percent, on_wait
+
+
 def run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, creationflags=NOWIN, shell=False)
-    return (r.stdout + r.stderr).strip()
+    """Run a command and return its output. While it runs, the toast shows a progress bar if the tool prints
+    percentages, or a moving bar if it takes more than a couple of seconds."""
+    on_percent, on_wait = _progress_hooks()
+    return _run_tool(cmd, on_percent, on_wait)[1].strip()
 
 
 def t_bing(log):

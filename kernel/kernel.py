@@ -39,7 +39,7 @@ import storage
 from version import VERSION
 UPDATE_REPO = "mindzy007/kernel"  # app updates are read from github.com/mindzy007/kernel/releases
 from jobs import ACTIVE, Job, JobManager
-from tweaks import TASKS, ONE_SHOT, IRREVERSIBLE, ALWAYS_APPLY, is_active, revert_tweak, stop_running_tools
+from tweaks import TASKS, ONE_SHOT, IRREVERSIBLE, ALWAYS_APPLY, is_active, revert_tweak, stop_running_tools, use_log
 
 ISSUES_URL = f"https://github.com/{UPDATE_REPO}/issues/new"  # bug reports open a pre-filled GitHub issue
 DONATE_URL = "https://ko-fi.com/mindzy"
@@ -3023,6 +3023,7 @@ class ResultPopup(Panel):
         super().__init__(parent)
         self.failed, self.note = False, ""
         self.progress = None  # 0..1 while a long operation reports how far it is, else None (no bar)
+        self.marquee = False  # True: the operation cannot say how far it is, so the bar just keeps moving
         self.glass = None   # finished picture of the blurred glass (see build_glass)
         self.out = False    # zooming out
         self.k, self.o = 1.0, 0.0  # current scale and opacity
@@ -3149,7 +3150,16 @@ class ResultPopup(Panel):
             p.setBrush(QColor(255, 255, 255, 28))
             p.drawRoundedRect(QRectF(left, y, width, 3), 1.5, 1.5)
             p.setBrush(QColor(255, 255, 255, 190))
-            p.drawRoundedRect(QRectF(left, y, max(3.0, width * self.progress), 3), 1.5, 1.5)
+            if self.marquee:  # a short piece sliding along the track, easing at both ends
+                track = QPainterPath()
+                track.addRoundedRect(QRectF(left, y, width, 3), 1.5, 1.5)
+                p.setClipPath(track)
+                t = (time.monotonic() * 0.7) % 1.0
+                t = t * t * (3 - 2 * t)
+                seg = width * 0.3
+                p.drawRoundedRect(QRectF(left - seg + (width + seg) * t, y, seg, 3), 1.5, 1.5)
+            else:
+                p.drawRoundedRect(QRectF(left, y, max(3.0, width * self.progress), 3), 1.5, 1.5)
 
     def live(self):
         if not self.isVisible():
@@ -3197,8 +3207,15 @@ class ResultPopup(Panel):
         if not self.isVisible() or self.ok is not None:
             return
         first = self.progress is None
-        if fraction >= 0 or first:  # a negative fraction only changes the text
+        if fraction <= -1.5:
+            self.marquee = True
+            if first:
+                self.progress = 0.0
+        elif fraction >= 0:
+            self.marquee = False
             self.progress = max(0.0, min(1.0, float(fraction)))
+        elif first:  # -1: only the text changes
+            self.progress = 0.0
         if first:
             self.set_room(True)
         if text:
@@ -3247,7 +3264,7 @@ class ResultPopup(Panel):
         """Put new text and icon in (with a transition if animate) and return the width the badge needs."""
         room = min(520, self.parentWidget().width() - 48) - 210
         self.ok = ok
-        self.progress = None
+        self.progress, self.marquee = None, False
         self.set_room(False)
         self.icon.set_ok(ok, animate)
         title_text = QFontMetrics(self.title.font()).elidedText(title, Qt.ElideRight, room)
@@ -4740,7 +4757,7 @@ class Sidebar(QFrame):
 class Kernel(QWidget):
     logged = Signal(str)
     popup_log = Signal(str)
-    tweak_progress = Signal(float, str)  # fraction (negative: leave the bar as it is), text
+    tweak_progress = Signal(float, str)  # fraction (-1: only the text changes, -2: endless bar), text
     found = Signal(list)
     icon_ready = Signal(str, QImage)
     specs_ready = Signal(list, str)
@@ -7200,6 +7217,7 @@ class Kernel(QWidget):
             log.progress = lambda fraction, text: self.tweak_progress.emit(-1.0 if fraction is None else float(fraction), str(text))
             for name, fn, target in operations:
                 log(f"== {'Apply ' if target else 'Revert '}{name}")
+                use_log(log, name)  # commands this tweak runs report their progress to the toast
                 try:
                     if is_active(fn) == target:
                         log(f"Skipped {name}: already {'active' if target else 'inactive'}.")
@@ -7213,6 +7231,7 @@ class Kernel(QWidget):
                         tb = tb.tb_next
                     log(f"FAILED: {e} (at {os.path.basename(tb.tb_frame.f_code.co_filename)}:"
                         f"{tb.tb_lineno} in {tb.tb_frame.f_code.co_name})")
+            use_log(None)
             log("Done.")
             return True
         self.tweak_job = Job("Tweaks", "task", fn=work, hidden=True)
