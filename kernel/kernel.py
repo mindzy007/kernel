@@ -1587,6 +1587,98 @@ class TintLabel(QLabel):
             p.drawText(rect, flags, self.text())
 
 
+class StatusPill(QWidget):
+    """One pill for the whole sensor header: a dot, the title and the status, e.g. "Live hardware metrics · 02:31".
+    The time is how long the sensors have been running. It is counted from the local clock on every repaint, so it
+    never skips when a sensor reading arrives late. The dot breathes while readings keep coming, turns amber when
+    something is limited, missing or stalled, and is grey while starting. The full message is in the tooltip."""
+    H, TITLE, STALE = 30, "Live hardware metrics", 6.0
+    PAD, DOT, GAP = 16, 7, 8  # equal padding on both sides; the dot and the text are centred as one group
+
+    def __init__(self, text=""):
+        super().__init__()
+        self.setFixedHeight(self.H)
+        f = QFont(self.font())
+        f.setPixelSize(13)
+        f.setStyleStrategy(QFont.NoSubpixelAntialias)
+        self.setFont(f)
+        self.state, self.status = "idle", ""
+        self.live_since = self.last_reading = None
+        self.tick = QTimer(self)  # repaints the clock and the breathing dot
+        self.tick.setInterval(50)
+        self.tick.timeout.connect(self.step)
+        self.setText(text)
+
+    def setText(self, text):
+        import re
+        full = str(text)
+        now = time.monotonic()
+        if full.startswith("Live"):
+            if self.live_since is None:
+                self.live_since = now
+            self.last_reading = now
+            self.state = "live" if re.fullmatch(r"Live · updated \d\d:\d\d:\d\d", full) else "warn"
+            self.status = ""
+            self.tick.start()
+        else:
+            self.live_since = self.last_reading = None
+            self.state = "idle" if "Starting" in full else "warn"
+            self.status = full.split(" · ")[0]
+            self.tick.stop()
+        self.setToolTip(full)
+        self.step()
+
+    def step(self):
+        """Keep the pill exactly as wide as its text. The clock is measured with every digit as an 8 (the widest),
+        so the width only changes when the clock gains a digit, not on every tick."""
+        import re
+        measured = re.sub(r"\d", "8", self.shown_text())
+        # +3%: scaled displays measure text a little short, and nothing may be cut off
+        self.text_w = math.ceil(QFontMetrics(self.font()).horizontalAdvance(measured) * 1.03) + 2
+        width = min(self.text_w + self.DOT + self.GAP + 2 * self.PAD, 560)
+        if width != self.width():
+            self.setFixedWidth(width)
+        self.update()
+
+    def shown_text(self):
+        if self.live_since is None:
+            return f"{self.TITLE} · {self.status}" if self.status else self.TITLE
+        secs = int(time.monotonic() - self.live_since)
+        clock = f"{secs // 3600}:{secs % 3600 // 60:02d}:{secs % 60:02d}" if secs >= 3600 else f"{secs // 60:02d}:{secs % 60:02d}"
+        if time.monotonic() - self.last_reading > self.STALE:
+            return f"{self.TITLE} · waiting for sensors"
+        return f"{self.TITLE} · {clock}"
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(255, 255, 255, 18), 1))
+        p.setBrush(QColor(255, 255, 255, 10))
+        p.drawRoundedRect(r, self.H / 2, self.H / 2)
+        stalled = self.live_since is not None and time.monotonic() - self.last_reading > self.STALE
+        state = "warn" if stalled else self.state
+        base = {"live": QColor(62, 207, 142), "warn": QColor(255, 180, 84), "idle": QColor(122, 122, 128)}[state]
+        breathe = 0.5 + 0.5 * math.sin(time.monotonic() * 2.6) if state == "live" else 0.0
+        text = self.shown_text()
+        fm = QFontMetrics(self.font())
+        room = self.width() - 2 * self.PAD - self.DOT - self.GAP
+        if fm.horizontalAdvance(text) > room:  # only a message longer than the cap is cut
+            text = fm.elidedText(text, Qt.ElideRight, room)
+        start = (self.width() - (self.DOT + self.GAP + min(self.text_w, room))) / 2  # dot + text centred together
+        c = QPointF(start + self.DOT / 2, self.H / 2)
+        p.setPen(Qt.NoPen)
+        if state == "live":
+            halo = QColor(base)
+            halo.setAlpha(int(60 * breathe))
+            p.setBrush(halo)
+            p.drawEllipse(c, self.DOT / 2 + 3.2 * breathe, self.DOT / 2 + 3.2 * breathe)
+        p.setBrush(base)
+        p.drawEllipse(c, self.DOT / 2, self.DOT / 2)
+        p.setPen(QColor(208, 208, 212))
+        p.drawText(QRectF(start + self.DOT + self.GAP, 0, room + 12, self.H), int(Qt.AlignVCenter | Qt.AlignLeft), text)
+
+
 class LineDim:
     """Dims a breakdown line by blending the colour of its own text toward the panel colour. Nothing is drawn on
     top of the line, so no box can show up over the text."""
@@ -5992,16 +6084,11 @@ class Kernel(QWidget):
 
     def add_monitor(self, page):
         page.col.addSpacing(26)
-        head = QHBoxLayout()  # the title and the live status share one line
-        head.setContentsMargins(0, 0, 16, 0)
-        title = QLabel("Hardware metrics")
-        title.setObjectName("section")
-        self.monitor_status = QLabel("Starting hardware sensors…")
-        self.monitor_status.setObjectName("muted")
-        self.monitor_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)  # a long message is cut, never widens the page
-        head.addWidget(title)
-        head.addSpacing(14)
-        head.addWidget(self.monitor_status, 1)
+        head = QHBoxLayout()  # one pill carries the title and the status
+        head.setContentsMargins(12, 0, 16, 0)  # lines up with the left edge of the cards below
+        self.monitor_status = StatusPill("Starting hardware sensors…")
+        head.addWidget(self.monitor_status)
+        head.addStretch()
         page.col.addLayout(head)
         page.col.addSpacing(8)
 
