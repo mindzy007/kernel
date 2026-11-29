@@ -59,6 +59,7 @@ CATALOG = [
     ("Gaming", "Ubisoft Connect", "Ubisoft.Connect", "ubisoft.com"),
     ("Gaming", "EA app", "ElectronicArts.EADesktop", "ea.com"),
     ("Gaming", "Battle.net", "Blizzard.BattleNet", "battle.net"),
+    ("Hardware & firmware", "NVIDIA App", "Nvidia.NvidiaApp", "nvidia.com"),
     ("Hardware & firmware", "NVIDIA Profile Inspector", "Orbmu2k.nvidiaProfileInspector", "nvidia.com"),
     ("Hardware & firmware", "Display Driver Uninstaller", "Wagnardsoft.DisplayDriverUninstaller", "wagnardsoft.com"),
     ("Hardware & firmware", "Razer Synapse 4", "RazerInc.RazerInstaller.Synapse4", "razer.com"),
@@ -74,11 +75,10 @@ CATALOG = [
     ("Hardware & firmware", "MSI Afterburner", "Guru3D.Afterburner", "msi.com"),
     ("Hardware & firmware", "MSI Center", "MSI.MSICenter", "msi.com"),
     ("Hardware & firmware", "MSI Kombustor", "MSI.Kombustor.4", "msi.com"),
-    ("Media", "OBS Studio", "OBSProject.OBSStudio", "obsproject.com"),
-    ("Media", "VLC", "VideoLAN.VLC", "videolan.org"),
-    ("Media", "Spotify", "Spotify.Spotify", "spotify.com"),
-    ("Media", "Audacity", "Audacity.Audacity", "audacityteam.org"),
-    ("Media", "HandBrake", "HandBrake.HandBrake", "handbrake.fr"),
+    ("Utilities", "OBS Studio", "OBSProject.OBSStudio", "obsproject.com"),
+    ("Utilities", "VLC", "VideoLAN.VLC", "videolan.org"),
+    ("Utilities", "Audacity", "Audacity.Audacity", "audacityteam.org"),
+    ("Utilities", "HandBrake", "HandBrake.HandBrake", "handbrake.fr"),
     ("Utilities", "NanaZip", "M2Team.NanaZip", "github.com"),
     ("Utilities", "Notepad++", "Notepad++.Notepad++", "notepad-plus-plus.org"),
     ("Utilities", "Everything", "voidtools.Everything", "voidtools.com"),
@@ -105,7 +105,7 @@ CATALOG = [
     ("Developer", "Node.js LTS", "OpenJS.NodeJS.LTS", "nodejs.org"),
     ("Developer", "GitHub Desktop", "GitHub.GitHubDesktop", "desktop.github.com"),
     ("Developer", "WinSCP", "WinSCP.WinSCP", "winscp.net"),
-    ("Media", "Figma", "Figma.Figma", "figma.com"),
+    ("Utilities", "Figma", "Figma.Figma", "figma.com"),
 ]
 
 VCREDISTS = [
@@ -231,10 +231,68 @@ def _github_manifest(pkg_id):
             "home": None}
 
 
+_latest_memo = {}  # pkg_id -> (time, result): Info, Download and Install all ask within moments of each other
+
+
+def _latest_ddu():
+    """Newest DDU straight from wagnardsoft.com. The winget manifest trails the publisher by weeks."""
+    page, _ = _get("https://www.wagnardsoft.com/display-driver-uninstaller-ddu")
+    if not page:
+        return {}
+    found = re.findall(r"Download Display Driver Uninstaller \(DDU\) (\d+(?:\.\d+){3})", page.decode("utf-8", "replace"))
+    if not found:
+        return {}
+    version = max(found, key=_version_key)
+    url = f"https://www.wagnardsoft.com/DDU/download/DDU%20v{version}_setup.exe"
+    if remote_size(url) < 100 * 1024:  # the file is not where expected: let winget answer instead
+        return {}
+    return {"url": url, "version": version, "sha": None, "type": "exe", "home": "https://www.wagnardsoft.com"}
+
+
+def _latest_nvidia_app():
+    """NVIDIA App is not in winget; its download link is on NVIDIA's own page and changes with every release."""
+    for page_url in ("https://www.nvidia.com/en-us/software/nvidia-app/", "https://www.nvidia.com/en-us/software/nvidia-app.md"):
+        page, _ = _get(page_url)
+        if not page:
+            continue
+        links = re.findall(r"https://[a-z]+\.download\.nvidia\.com/nvapp/client/(\d+(?:\.\d+)+)/(NVIDIA_app_v[\d.]+\.exe)",
+                           page.decode("utf-8", "replace"))
+        if links:
+            version, name = max(links, key=lambda t: _version_key(t[0]))
+            return {"url": f"https://us.download.nvidia.com/nvapp/client/{version}/{name}", "version": version,
+                    "sha": None, "type": "exe", "home": "https://www.nvidia.com/en-us/software/nvidia-app/"}
+    return {}
+
+
+# Apps whose winget manifest lags (or does not exist): the version is read from the publisher instead
+LATEST = {"Wagnardsoft.DisplayDriverUninstaller": _latest_ddu, "Nvidia.NvidiaApp": _latest_nvidia_app}
+NO_WINGET = {"Nvidia.NvidiaApp"}  # no winget package at all, so winget is never a fallback
+
+
+def _resolve_latest(pkg_id):
+    fn = LATEST.get(pkg_id)
+    if not fn:
+        return {}
+    hit = _latest_memo.get(pkg_id)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    try:
+        result = fn() or {}
+    except Exception:
+        result = {}
+    _latest_memo[pkg_id] = (time.time(), result)
+    return result
+
+
 def show(pkg_id):
     """Read the publisher installer URL / hash / homepage from the winget manifest."""
     if pkg_id in DIRECT:
         return _direct(DIRECT[pkg_id])
+    latest = _resolve_latest(pkg_id)
+    if latest:
+        return latest
+    if pkg_id in NO_WINGET:
+        return {}
     rc, text = winget(["show", "--id", pkg_id, "-e", "--source", "winget",
                        "--accept-source-agreements"]) if winget_path() else (1, "")
     if rc != 0:
@@ -421,7 +479,7 @@ def download(pkg_id, dest, job):
 
 
 def install(pkg_id, job):
-    if pkg_id in DIRECT:
+    if pkg_id in DIRECT or pkg_id in NO_WINGET or _resolve_latest(pkg_id):
         return install_direct(pkg_id, job)
     job.update(progress=-1, message="Starting…")
     job.log(f"Installing {pkg_id}")

@@ -2784,12 +2784,12 @@ class Panel(QFrame):
 
 
 class ApplicationsHost(QWidget):
-    def __init__(self, page, edit):
+    def __init__(self, page, edit, extra=None):
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(page)
-        self.dock = SearchDock(page, edit)
+        self.dock = SearchDock(page, edit, extra)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -3407,13 +3407,17 @@ class SearchDock(QWidget):
     GROW_H = 0.05  # extra height at full scale (fraction)
     HOVER_SCALE = 0.65  # how much of the full grow a hover reaches
     WIDTH = 700  # the dock is a fixed 700px wide and stays centred (shrinks only on narrow windows)
-    SUGGESTIONS = ("OBS Studio", "Discord", "Spotify", "Steam", "VLC", "Visual Studio Code", "7-Zip",
+    SUGGESTIONS = ("OBS Studio", "Discord", "Steam", "VLC", "Visual Studio Code", "7-Zip",
                    "Firefox", "Notepad++", "Audacity", "Python")
 
-    def __init__(self, page, edit):
+    def __init__(self, page, edit, extra=None):
         super().__init__(page.parentWidget())
         self.page = page
         self.edit = edit
+        self.extra = extra  # optional control pinned inside the right end of the dock (the Item Type / A-Z switch)
+        if extra is not None:
+            extra.setParent(self)
+            extra.show()
         self._focus = 0.0
         self._base_rect = QRect()
         self.backdrop = QPixmap()
@@ -3432,8 +3436,9 @@ class SearchDock(QWidget):
         self.hover_timer.timeout.connect(self.hover_step)
         edit.setParent(self)
         edit.setFrame(False)
-        edit.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0 54px 0 22px; "
-                           "font-size: 18px; selection-background-color: #444444; }")
+        reserved = 54 if extra is None else 10 + extra.width() + 8 + ClearButton.SIZE + 10  # text never runs under the switch
+        edit.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0 %dpx 0 22px; "
+                           "font-size: 18px; selection-background-color: #444444; }" % reserved)
         self.clear_btn = ClearButton(self)
         self.clear_btn.clicked.connect(self.clear_search)
         self.clear_btn.setVisible(bool(edit.text()))
@@ -3590,8 +3595,12 @@ class SearchDock(QWidget):
         center = self._base_rect.center()
         self.setGeometry(QRect(center.x() - width // 2, center.y() - height // 2, width, height))
         self.edit.setGeometry(self.rect())
-        self.clear_btn.move(self.width() - self.clear_btn.width() - 14,
-                            (self.height() - self.clear_btn.height()) // 2)
+        clear_x = self.width() - self.clear_btn.width() - 14
+        if self.extra is not None:  # switch at the right edge, concentric with the dock's rounded corner; clear button beside it
+            self.extra.move(self.width() - 10 - self.extra.width(), (self.height() - self.extra.height()) // 2)
+            self.extra.raise_()
+            clear_x = self.extra.x() - 8 - self.clear_btn.width()
+        self.clear_btn.move(clear_x, (self.height() - self.clear_btn.height()) // 2)
         self.clear_btn.raise_()
 
     def refresh(self):
@@ -3850,7 +3859,7 @@ class SegmentedFilter(QWidget):
     activated = Signal(int)
     PAD, RADIUS = 4, 11
 
-    def __init__(self, options, height=40):
+    def __init__(self, options, height=40, text_pad=36, min_seg=ROW_ACTION_BUTTON_WIDTH):
         super().__init__()
         self.options = options  # [(label, data), ...]
         self.index = 0
@@ -3864,7 +3873,7 @@ class SegmentedFilter(QWidget):
         self.setFont(f)
         fm = QFontMetrics(f)
         # two buttons of ROW_ACTION_BUTTON_WIDTH plus the 8px gap between them: 2 * seg_w + 2 * PAD = 200
-        self.seg_w = max(max(fm.horizontalAdvance(t) for t, _ in options) + 36, ROW_ACTION_BUTTON_WIDTH)
+        self.seg_w = max(max(fm.horizontalAdvance(t) for t, _ in options) + text_pad, min_seg)
         self.setFixedSize(self.seg_w * len(options) + self.PAD * 2, height)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
@@ -6094,12 +6103,7 @@ class Kernel(QWidget):
         rl.addSpacing(26)
         rs = QLabel("Runtimes")
         rs.setObjectName("section")
-        head = QHBoxLayout()  # the order switch sits on the first section's line, right-aligned like the Storage filters
-        head.setContentsMargins(0, 0, 16, 0)
-        head.addWidget(rs)
-        head.addStretch()
-        head.addWidget(self.order_filter)
-        rl.addLayout(head)
+        rl.addWidget(rs)
         rl.addSpacing(6)
         rl.addWidget(runtime)
         page.col.addWidget(rbox)
@@ -6144,7 +6148,7 @@ class Kernel(QWidget):
         page.col.addWidget(self.az_box)
         page.col.addWidget(self.no_match)
         page.col.addStretch()
-        host = ApplicationsHost(page, self.search_box)
+        host = ApplicationsHost(page, self.search_box, self.order_filter)  # the order switch lives inside the search dock
         return host
 
     def set_apps_order(self, mode):
