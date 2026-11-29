@@ -3403,6 +3403,7 @@ class ResultPopup(Panel):
 class SearchDock(QWidget):
     """Search field pinned over the bottom of a scrolling page, frosted over whatever scrolls behind it."""
     H, GAP = 60, 37
+    INSET = 8  # gap between the dock's edge and the embedded switch (all four sides)
     MAX_GROW = 28  # px of extra width when focused
     GROW_H = 0.05  # extra height at full scale (fraction)
     HOVER_SCALE = 0.65  # how much of the full grow a hover reaches
@@ -3436,7 +3437,7 @@ class SearchDock(QWidget):
         self.hover_timer.timeout.connect(self.hover_step)
         edit.setParent(self)
         edit.setFrame(False)
-        reserved = 54 if extra is None else 10 + extra.width() + 8 + ClearButton.SIZE + 10  # text never runs under the switch
+        reserved = 54 if extra is None else self.INSET + extra.width() + 8 + ClearButton.SIZE + 10  # text never runs under the switch
         edit.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0 %dpx 0 22px; "
                            "font-size: 18px; selection-background-color: #444444; }" % reserved)
         self.clear_btn = ClearButton(self)
@@ -3597,7 +3598,8 @@ class SearchDock(QWidget):
         self.edit.setGeometry(self.rect())
         clear_x = self.width() - self.clear_btn.width() - 14
         if self.extra is not None:  # switch at the right edge, concentric with the dock's rounded corner; clear button beside it
-            self.extra.move(self.width() - 10 - self.extra.width(), (self.height() - self.extra.height()) // 2)
+            self.extra.setFixedHeight(self.height() - 2 * self.INSET)  # always the bar's height, however far it has scaled
+            self.extra.move(self.width() - self.INSET - self.extra.width(), self.INSET)
             self.extra.raise_()
             clear_x = self.extra.x() - 8 - self.clear_btn.width()
         self.clear_btn.move(clear_x, (self.height() - self.clear_btn.height()) // 2)
@@ -3854,13 +3856,56 @@ class ZoomEffect(QGraphicsEffect):
         painter.restore()
 
 
+class FadeOverlay(QWidget):
+    """Holds a snapshot of what was on screen and fades it out over the live content underneath: a cross-fade
+    that costs one pixmap draw per frame, however many rows the page has."""
+
+    def __init__(self, parent, ms=170):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.old = QPixmap()
+        self.t = 1.0
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(ms)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self.hide)
+        self.hide()
+
+    def _step(self, v):
+        self.t = float(v)
+        self.update()
+
+    def snapshot(self):
+        self.old = self.parentWidget().grab()  # includes this overlay while it is still showing
+
+    def play(self):
+        self.anim.stop()
+        self.setGeometry(self.parentWidget().rect())
+        self.t = 0.0
+        self.raise_()
+        self.show()
+        self.anim.start()
+
+    def paintEvent(self, _):
+        if self.old.isNull():
+            return
+        p = QPainter(self)
+        p.setOpacity(max(0.0, 1.0 - self.t))
+        p.drawPixmap(0, 0, self.old)
+
+
 class SegmentedFilter(QWidget):
     """Filter switch in the same material as the dropdown: flat dark fill, 1px edge, a soft thumb that glides."""
     activated = Signal(int)
     PAD, RADIUS = 4, 11
 
-    def __init__(self, options, height=40, text_pad=36, min_seg=ROW_ACTION_BUTTON_WIDTH):
+    def __init__(self, options, height=40, text_pad=36, min_seg=ROW_ACTION_BUTTON_WIDTH, radius=None):
         super().__init__()
+        if radius is not None:
+            self.RADIUS = radius  # instance value shadows the class default
         self.options = options  # [(label, data), ...]
         self.index = 0
         self._pos = 0.0  # thumb position, in segments
@@ -6081,8 +6126,13 @@ class Kernel(QWidget):
         page = Page("Applications")
         page.col.setContentsMargins(0, 34 + (TITLEBAR_H - 16 if CUSTOM_TITLEBAR else 0), 0, 120)
         page.col.addSpacing(16)
-        self.order_filter = SegmentedFilter([("Item Type", "type"), ("A-Z", "az")], 40)
-        self.order_filter.activated.connect(lambda i: self.set_apps_order(self.order_filter.options[i][1]))
+        self.order_filter = SegmentedFilter([("Item Type", "type"), ("A-Z", "az")], SearchDock.H - 2 * SearchDock.INSET, radius=14)
+        self.apps_page = page
+        self.order_pending = "type"
+        self.order_timer = QTimer(self)  # presses within a few ms collapse into one switch
+        self.order_timer.setSingleShot(True)
+        self.order_timer.timeout.connect(self.switch_apps_order)
+        self.order_filter.activated.connect(lambda i: self.select_apps_order(self.order_filter.options[i][1]))
         self.search_box = QLineEdit()
         self.search_box.setObjectName("search")
         self.search_box.setPlaceholderText("Search apps")
@@ -6107,20 +6157,29 @@ class Kernel(QWidget):
         rl.addSpacing(6)
         rl.addWidget(runtime)
         page.col.addWidget(rbox)
+        self.apps_list = QWidget()  # headers and rows of every category (or the A-Z list): rows never change parent
+        self.apps_list_layout = QVBoxLayout(self.apps_list)
+        self.apps_list_layout.setContentsMargins(0, 2, 0, 0)
+        self.apps_list_layout.setSpacing(2)
+        page.col.addWidget(self.apps_list)
+        self.order_overlay = FadeOverlay(page.viewport())  # cross-fade between the old and new arrangement
         self.runtime_group = (rbox, [("c++ redistributables visual runtime vcredist", runtime)])
         self.app_groups.append(self.runtime_group)
-        self.cat_groups = []  # (box, its layout, [(name, search text, row)]) per category, for switching the order
+
+        def section_header(text):
+            header = QWidget(self.apps_list)
+            hl = QVBoxLayout(header)
+            hl.setContentsMargins(0, 24, 0, 6)
+            label = QLabel(text)
+            label.setObjectName("section")
+            hl.addWidget(label)
+            return header
+
+        self.cat_groups = []  # (header, [(search text, row, name)]) per category, for switching the order
         for cat in dict.fromkeys(c[0] for c in apps.CATALOG):
-            box = QWidget()
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(0, 0, 0, 0)
-            bl.setSpacing(2)
-            bl.addSpacing(26)
-            s = QLabel(cat)
-            s.setObjectName("section")
-            bl.addWidget(s)
-            bl.addSpacing(6)
-            entries = []
+            header = section_header(cat)
+            self.apps_list_layout.addWidget(header)
+            items = []
             for _, name, pkg, domain in sorted((c for c in apps.CATALOG if c[0] == cat), key=lambda c: c[1].lower()):
                 row = ActionRow(name, "", self.app_actions(pkg), self, pkg, domain)
                 self.info_rows[pkg] = row
@@ -6129,53 +6188,64 @@ class Kernel(QWidget):
                     row.set_info(*cached)
                 self.info_deferred.append(pkg)
                 self.info_stamp = time.time()
-                bl.addWidget(row)
-                entries.append((f"{cat} {name} {pkg}".lower(), row))
-            page.col.addWidget(box)
-            self.app_groups.append((box, entries))
-            self.cat_groups.append((box, bl, [(e[0], e[1], name_row) for e, (_, name_row, _, _) in zip(
-                entries, sorted((c for c in apps.CATALOG if c[0] == cat), key=lambda c: c[1].lower()))]))
-        self.az_box = QWidget()  # every app in one list, shown instead of the categories in A-Z mode
-        self.az_layout = QVBoxLayout(self.az_box)
-        self.az_layout.setContentsMargins(0, 0, 0, 0)
-        self.az_layout.setSpacing(2)
-        self.az_layout.addSpacing(26)
-        az_title = QLabel("All apps")
-        az_title.setObjectName("section")
-        self.az_layout.addWidget(az_title)
-        self.az_layout.addSpacing(6)
-        self.az_box.hide()
-        page.col.addWidget(self.az_box)
+                self.apps_list_layout.addWidget(row)
+                items.append((f"{cat} {name} {pkg}".lower(), row, name))
+            self.app_groups.append((header, [(hay, row) for hay, row, _ in items]))
+            self.cat_groups.append((header, items))
+        self.az_header = section_header("All apps")  # shown instead of the category headers in A-Z mode
+        self.az_header.hide()
         page.col.addWidget(self.no_match)
         page.col.addStretch()
         host = ApplicationsHost(page, self.search_box, self.order_filter)  # the order switch lives inside the search dock
         return host
 
+    def select_apps_order(self, mode):
+        self.order_pending = mode
+        self.order_timer.start(30)  # after the switch has drawn its first frame
+
+    def switch_apps_order(self):
+        """Snapshot what is on screen (a running fade included, so quick switches blend from where they are),
+        rearrange the list underneath, then fade the snapshot away. Each frame is a single pixmap draw."""
+        if self.order_pending == getattr(self, "apps_order", "type"):
+            return
+        self.order_overlay.snapshot()
+        self.apply_apps_order()
+        self.order_overlay.play()
+
+    def apply_apps_order(self):
+        self.apps_page.setUpdatesEnabled(False)
+        try:
+            self.set_apps_order(self.order_pending)
+        finally:
+            self.apps_page.setUpdatesEnabled(True)
+
     def set_apps_order(self, mode):
-        """mode: "type" (grouped by category) or "az" (one list, sorted by name)."""
+        """mode: "type" (grouped by category) or "az" (one list, sorted by name). Only the layout's order changes:
+        every row keeps its parent, so nothing is re-polished by the stylesheet and the switch stays cheap."""
         if mode == getattr(self, "apps_order", "type"):
             return
         self.apps_order = mode
-        everything = sorted((item for _, _, items in self.cat_groups for item in items), key=lambda it: it[2].lower())
+        lay = self.apps_list_layout
+        while lay.count():
+            lay.takeAt(0)  # detaches the layout items; the widgets stay where they are
         if mode == "az":
-            for box, bl, items in self.cat_groups:
-                for _, row, _ in items:
-                    bl.removeWidget(row)
-                box.hide()
-            for hay, row, _ in everything:
-                self.az_layout.addWidget(row)
-            self.az_box.show()
-            self.app_groups = [self.runtime_group, (self.az_box, [(hay, row) for hay, row, _ in everything])]
-        else:
+            everything = sorted((item for _, items in self.cat_groups for item in items), key=lambda it: it[2].lower())
+            for header, _ in self.cat_groups:
+                header.hide()
+            lay.addWidget(self.az_header)
+            self.az_header.show()
             for _, row, _ in everything:
-                self.az_layout.removeWidget(row)
-            self.az_box.hide()
+                lay.addWidget(row)
+            self.app_groups = [self.runtime_group, (self.az_header, [(hay, row) for hay, row, _ in everything])]
+        else:
+            self.az_header.hide()
             self.app_groups = [self.runtime_group]
-            for box, bl, items in self.cat_groups:
-                for hay, row, _ in sorted(items, key=lambda it: it[2].lower()):
-                    bl.addWidget(row)
-                box.show()
-                self.app_groups.append((box, [(hay, row) for hay, row, _ in items]))
+            for header, items in self.cat_groups:
+                lay.addWidget(header)
+                header.show()
+                for _, row, _ in items:
+                    lay.addWidget(row)
+                self.app_groups.append((header, [(hay, row) for hay, row, _ in items]))
         self.filter_apps(self.search_box.text())
 
     def filter_apps(self, text):
