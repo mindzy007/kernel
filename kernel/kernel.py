@@ -2037,6 +2037,13 @@ class DriveItem(QWidget):
         self.hold_blur(False)
 
 
+METRIC_TIPS = {
+    "gpu_temperature": "Overall temperature of the GPU chip (the core average).",
+    "gpu_hotspot": "The single hottest point found on the GPU chip. Usually 10-20 °C above the core temperature.",
+    "gpu_memory_junction": "The hottest point on the graphics memory (VRAM) chips.",
+}
+
+
 class FlowGrid(QLayout):
     """Cards on a flexible grid: as many columns as fit at min_width each, the width shared evenly between the
     columns, wrapping to the next row. Every card has the same size (a short last row is not stretched), and
@@ -6283,16 +6290,16 @@ class Kernel(QWidget):
         groups = (
             ("CPU", (
                 ("cpu_package", "CPU package temperature"),
-                ("cpu_hottest", "Hottest core"),
-                ("cpu_temperature", "Core average"),
+                ("cpu_hottest", "CPU core (Hottest)"),
+                ("cpu_temperature", "CPU core Average"),
                 ("cpu_clock", "CPU clock (avg / max)"),
                 ("cpu_power", "CPU package power"),
                 ("cpu_voltage", "CPU core voltage"),
             )),
             ("GPU", (
-                ("gpu_temperature", "GPU temperature"),
-                ("gpu_hotspot", "GPU hot spot"),
-                ("gpu_memory_junction", "VRAM junction temperature"),
+                ("gpu_temperature", "GPU core temperature"),
+                ("gpu_hotspot", "GPU core (Hottest)"),
+                ("gpu_memory_junction", "VRAM (Hottest)"),
                 ("gpu_clock", "GPU clock"),
                 ("gpu_memory", "GPU memory clock"),
                 ("gpu_load", "GPU load"),
@@ -6321,6 +6328,8 @@ class Kernel(QWidget):
             grid.setContentsMargins(13, 0, 16, 0)  # 16px on the right, like the rows on other pages
             for key, title in items:
                 card = MetricCard(title)
+                if key in METRIC_TIPS:
+                    card.setToolTip(METRIC_TIPS[key])
                 self.monitor_cards[key] = card
                 grid.addWidget(card)
             page.col.addLayout(grid)
@@ -6550,7 +6559,7 @@ class Kernel(QWidget):
             self.core_temperature_hint.show()
             while len(self.core_temperature_cards) < len(temperatures):
                 index = len(self.core_temperature_cards)
-                card = MetricCard(f"Core {index + 1}")
+                card = MetricCard(f"core {index + 1}")
                 self.core_temperature_grid.addWidget(card)
                 self.core_temperature_cards.append(card)
             for index, card in enumerate(self.core_temperature_cards):
