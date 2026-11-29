@@ -24,7 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QButtonGroup, QFileDialog, QFrame, QGraphicsBlurEffect, QGraphicsDropShadowEffect, QGraphicsEffect,
-    QGraphicsOpacityEffect,
+    QAbstractScrollArea, QGraphicsOpacityEffect, QLayout,
     QComboBox, QGridLayout, QGraphicsPixmapItem, QGraphicsScene, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSlider, QTextEdit, QStackedWidget, QStyle, QStyledItemDelegate, QSizePolicy,
     QVBoxLayout, QWidget,
@@ -39,7 +39,7 @@ import storage
 from version import VERSION
 UPDATE_REPO = "mindzy007/kernel"  # app updates are read from github.com/mindzy007/kernel/releases
 from jobs import ACTIVE, Job, JobManager
-from tweaks import TASKS, ONE_SHOT, IRREVERSIBLE, ALWAYS_APPLY, is_active, revert_tweak
+from tweaks import TASKS, ONE_SHOT, IRREVERSIBLE, ALWAYS_APPLY, is_active, revert_tweak, stop_running_tools
 
 ISSUES_URL = f"https://github.com/{UPDATE_REPO}/issues/new"  # bug reports open a pre-filled GitHub issue
 DONATE_URL = "https://ko-fi.com/mindzy"
@@ -2038,6 +2038,112 @@ class DriveItem(QWidget):
         self.hold_blur(False)
 
 
+class FlowGrid(QLayout):
+    """Cards that fill the row: as many per row as fit at min_width each, the row's width shared evenly between
+    them (the last row too), wrapping to the next row when they no longer fit."""
+
+    def __init__(self, parent=None, min_width=270, spacing=10):
+        super().__init__(parent)
+        self.entries = []
+        self.min_width = min_width
+        self.gap = spacing
+
+    def addItem(self, item):
+        self.entries.append(item)
+        self.invalidate()
+
+    def count(self):
+        return len(self.entries)
+
+    def itemAt(self, index):
+        return self.entries[index] if 0 <= index < len(self.entries) else None
+
+    def takeAt(self, index):
+        return self.entries.pop(index) if 0 <= index < len(self.entries) else None
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self.arrange(QRect(0, 0, width, 0), False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self.arrange(rect, True)
+
+    def minimumSize(self):
+        m = self.contentsMargins()
+        return QSize(self.min_width + m.left() + m.right(), m.top() + m.bottom())
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def arrange(self, rect, place):
+        m = self.contentsMargins()
+        inner = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        shown = [item for item in self.entries if not item.isEmpty()]  # hidden cards take no room
+        y = inner.y()
+        if not shown:
+            return m.top() + m.bottom()
+        per_row = max(1, (inner.width() + self.gap) // (self.min_width + self.gap))
+        for start in range(0, len(shown), per_row):
+            row = shown[start:start + per_row]
+            height = max(item.sizeHint().height() for item in row)
+            room = inner.width() - self.gap * (len(row) - 1)
+            x = inner.x()
+            for k, item in enumerate(row):
+                width = room // len(row) + (1 if k < room % len(row) else 0)  # leftover pixels go to the first cards
+                if place:
+                    item.setGeometry(QRect(x, y, width, height))
+                x += width + self.gap
+            y += height + self.gap
+        return y - self.gap - rect.y() + m.bottom()
+
+
+class MeterBar(QWidget):
+    """Thin slider-style bar for a reading that has a maximum: the fill grows toward 100% and glides between
+    updates. Turns red when the reading is almost at its limit."""
+    H = 5
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(self.H)
+        self.shown = 0.0
+        self.alert = False
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(420)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self.glide)
+
+    def glide(self, v):
+        self.shown = float(v)
+        self.update()
+
+    def set_value(self, fraction, alert=False):
+        fraction = max(0.0, min(1.0, float(fraction)))
+        self.alert = alert
+        if not self.isVisible():  # first time on screen: no glide from zero
+            self.anim.stop()
+            self.shown = fraction
+            self.update()
+            return
+        self.anim.stop()
+        self.anim.setStartValue(self.shown)
+        self.anim.setEndValue(fraction)
+        self.anim.start()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        r = self.H / 2
+        p.setBrush(QColor(255, 255, 255, 24))
+        p.drawRoundedRect(QRectF(0, 0, self.width(), self.H), r, r)
+        if self.shown > 0:
+            p.setBrush(QColor(255, 98, 104) if self.alert else QColor(255, 255, 255, 205))
+            p.drawRoundedRect(QRectF(0, 0, max(self.H, self.width() * self.shown), self.H), r, r)
+
+
 class MetricCard(QFrame):
     def __init__(self, title):
         super().__init__()
@@ -2049,8 +2155,21 @@ class MetricCard(QFrame):
         self.title.setObjectName("muted")
         self.value = QLabel("Unavailable")
         self.value.setObjectName("metricValue")
+        self.meter = MeterBar()
+        self.meter.hide()
         layout.addWidget(self.title)
         layout.addWidget(self.value)
+        layout.addWidget(self.meter)
+
+    def set_bar(self, fraction, alert=False):
+        """fraction 0..1 shows the bar, None hides it (no maximum known)."""
+        if fraction is None:
+            self.meter.hide()
+            return
+        was_hidden = self.meter.isHidden()
+        if was_hidden:
+            self.meter.show()
+        self.meter.set_value(fraction, alert)
 
     def set_value(self, text):
         self.value.setText(text)
@@ -2886,12 +3005,14 @@ class ResultPopup(Panel):
     closes it sooner and "View log" opens the Activity page."""
     view_log = Signal()
     H, GAP, SHOW_MS = 56, 14, 2500
+    BAR_ROOM = 14  # extra height while a progress bar is shown, so it has its own space under the text
     IN, OUT = 0.6, 0.92  # scale it grows from / shrinks to
     TINT, WASH = 100, 7  # dark tint over the blur; white wash makes it a touch brighter than the app
 
     def __init__(self, parent):
         super().__init__(parent)
         self.failed, self.note = False, ""
+        self.progress = None  # 0..1 while a long operation reports how far it is, else None (no bar)
         self.glass = None   # finished picture of the blurred glass (see build_glass)
         self.out = False    # zooming out
         self.k, self.o = 1.0, 0.0  # current scale and opacity
@@ -2935,18 +3056,18 @@ class ResultPopup(Panel):
         self.setFixedHeight(self.H)
         self.hide()
 
-    def snap(self, width=None):
+    def snap(self, width=None, height=None):
         """Blur the page content behind the badge. Same method as the Downloads pill and the search dock: grab the
         page (a window grab has a transparent background, so the blur of it came out as flat dark). width: the
         widest the badge will get, so one capture covers a whole width change."""
         win = self.parentWidget()
         self.bg, self.bg_src, self.glass = None, None, None
         cur = win.stack.currentWidget()
-        page = cur if isinstance(cur, QScrollArea) else cur.findChild(QScrollArea)
+        page = cur if isinstance(cur, QAbstractScrollArea) else cur.findChild(QAbstractScrollArea)
         if page is None:
             return
         w = max(width or 0, self.width())
-        g = QRect((win.width() - w) // 2, TITLEBAR_H + self.GAP, w, self.height())
+        g = QRect((win.width() - w) // 2, TITLEBAR_H + self.GAP, w, max(height or 0, self.height()))
         m = 24
         area = QRect(page.mapTo(win, QPoint(0, 0)), page.size())
         region = g.adjusted(-m, -m, m, m) & area
@@ -3009,7 +3130,16 @@ class ResultPopup(Panel):
         if self.glass is None:
             super().paintEvent(e)
             return
-        QPainter(self).drawImage(0, 0, self.glass)
+        p = QPainter(self)
+        p.drawImage(0, 0, self.glass)
+        if self.progress is not None:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            left, width, y = 28, self.width() - 56, self.height() - 10
+            p.setBrush(QColor(255, 255, 255, 28))
+            p.drawRoundedRect(QRectF(left, y, width, 3), 1.5, 1.5)
+            p.setBrush(QColor(255, 255, 255, 190))
+            p.drawRoundedRect(QRectF(left, y, max(3.0, width * self.progress), 3), 1.5, 1.5)
 
     def live(self):
         if not self.isVisible():
@@ -3027,6 +3157,53 @@ class ResultPopup(Panel):
     def place(self):  # window resized
         if self.isVisible():
             self.home()
+
+    def set_room(self, on):
+        """Make the badge taller for the progress bar (on) or put it back to normal height (off)."""
+        lay = self.layout()
+        lay.setContentsMargins(18, 0, 14, self.BAR_ROOM if on else 0)
+        if getattr(self, "grow", None) is not None:
+            self.grow.stop()
+        if not on:
+            self.setFixedHeight(self.H)
+            return
+        self.snap(height=self.H + self.BAR_ROOM)  # one capture covers the whole growth
+        self.grow = QVariantAnimation(self)
+        self.grow.setStartValue(float(self.height()))
+        self.grow.setEndValue(float(self.H + self.BAR_ROOM))
+        self.grow.setDuration(180)
+        self.grow.setEasingCurve(QEasingCurve.OutCubic)
+
+        def step(v):
+            self.setFixedHeight(int(round(float(v))))
+            self.fit_glass()
+            self.update()
+        self.grow.valueChanged.connect(step)
+        self.grow.start()
+
+    def show_progress(self, fraction, text=""):
+        """A running operation reports how far along it is: a thin bar along the bottom edge and, if given, a new
+        subtitle (like "Step 2/4 · DISM RestoreHealth · 45%"). Ignored unless the badge is showing "working"."""
+        if not self.isVisible() or self.ok is not None:
+            return
+        first = self.progress is None
+        if fraction >= 0 or first:  # a negative fraction only changes the text
+            self.progress = max(0.0, min(1.0, float(fraction)))
+        if first:
+            self.set_room(True)
+        if text:
+            self.sub.set_progress(1.0)
+            room = min(520, self.parentWidget().width() - 48) - 210
+            self.sub.setText(QFontMetrics(self.sub.font()).elidedText(text, Qt.ElideRight, room))
+            lay = self.layout()
+            lay.invalidate()
+            lay.activate()
+            wanted = lay.sizeHint().width()
+            if wanted > self.width():  # it only grows during the operation, so the badge never shrinks and jumps
+                self.setFixedWidth(wanted)
+                self.home()
+                self.fit_glass()
+        self.update()
 
     def add_line(self, text):
         text = str(text)
@@ -3060,6 +3237,8 @@ class ResultPopup(Panel):
         """Put new text and icon in (with a transition if animate) and return the width the badge needs."""
         room = min(520, self.parentWidget().width() - 48) - 210
         self.ok = ok
+        self.progress = None
+        self.set_room(False)
         self.icon.set_ok(ok, animate)
         title_text = QFontMetrics(self.title.font()).elidedText(title, Qt.ElideRight, room)
         sub_text = QFontMetrics(self.sub.font()).elidedText(sub, Qt.ElideRight, room)
@@ -3120,9 +3299,12 @@ class ResultPopup(Panel):
         self.glide.start()
 
     def rest(self):
-        """The badge is settled: leave it up for a few seconds. One that says it is still working stays much longer
-        (the result replaces it), so it cannot vanish before the operation ends."""
-        self.bar.start(self.SHOW_MS if self.ok is not None else 30000)
+        """The badge is settled: leave it up for a few seconds. One that says it is still working stays until the
+        operation reports its result (a repair can take many minutes), which replaces it."""
+        if self.ok is None:
+            self.bar.stop()
+        else:
+            self.bar.start(self.SHOW_MS)
 
     def animate(self, k0, k1, o0, o1, hide, ms, ease, then=None):
         if self.zoom:
@@ -4548,6 +4730,7 @@ class Sidebar(QFrame):
 class Kernel(QWidget):
     logged = Signal(str)
     popup_log = Signal(str)
+    tweak_progress = Signal(float, str)  # fraction (negative: leave the bar as it is), text
     found = Signal(list)
     icon_ready = Signal(str, QImage)
     specs_ready = Signal(list, str)
@@ -4752,6 +4935,7 @@ class Kernel(QWidget):
         self.result_popup = ResultPopup(self)
         self.result_popup.view_log.connect(self.open_log)
         self.popup_log.connect(self.result_popup.add_line)
+        self.tweak_progress.connect(self.result_popup.show_progress)
         self.place_overlay()
 
     def current_scroll_area(self):
@@ -6130,15 +6314,12 @@ class Kernel(QWidget):
         )
         for group, items in groups:
             label = page.section(group)
-            grid = QGridLayout()
+            grid = FlowGrid(min_width=270, spacing=10)  # fills the row, wraps when the cards no longer fit
             grid.setContentsMargins(13, 0, 16, 0)  # 16px on the right, like the rows on other pages
-            grid.setSpacing(10)
-            for column in range(3):
-                grid.setColumnStretch(column, 1)
-            for index, (key, title) in enumerate(items):
+            for key, title in items:
                 card = MetricCard(title)
                 self.monitor_cards[key] = card
-                grid.addWidget(card, index // 3, index % 3)
+                grid.addWidget(card)
             page.col.addLayout(grid)
             if group == "CPU":
                 self.core_temperature_section = page.section("CPU core temperatures")
@@ -6147,11 +6328,8 @@ class Kernel(QWidget):
                 self.core_temperature_hint.setContentsMargins(16, 0, 16, 8)
                 page.col.addWidget(self.core_temperature_hint)
                 self.core_temperature_box = QWidget()
-                self.core_temperature_grid = QGridLayout(self.core_temperature_box)
+                self.core_temperature_grid = FlowGrid(self.core_temperature_box, min_width=270, spacing=10)
                 self.core_temperature_grid.setContentsMargins(13, 0, 16, 0)
-                self.core_temperature_grid.setSpacing(10)
-                for column in range(3):
-                    self.core_temperature_grid.setColumnStretch(column, 1)
                 page.col.addWidget(self.core_temperature_box)
 
         per_core = self.cfg.cpu_temp_mode == "per_core"
@@ -6320,6 +6498,30 @@ class Kernel(QWidget):
             cards["uptime"].set_value(
                 f"{days}d {hours}h {minutes}m" if days else f"{hours}h {minutes}m {seconds}s")
 
+        def fill(card, fraction, alert=False):
+            cards[card].set_bar(fraction, alert)
+
+        load = number("cpuLoadPercent")
+        fill("cpu_utilization", None if load is None else load / 100)
+        load = number("gpuLoadPercent")
+        fill("gpu_load", None if load is None else load / 100)
+        fill("cpu_clock", None if clock is None or not clock_max else clock / clock_max)
+        peaks = self.__dict__.setdefault("clock_peak", {})  # no maximum from the sensors: scale to the highest seen
+        for card, key, max_key in (("gpu_clock", "gpuClockMHz", "gpuClockMaxMHz"),
+                                   ("gpu_memory", "gpuMemoryClockMHz", "gpuMemoryClockMaxMHz")):
+            value, top = number(key), number(max_key)
+            if value is not None:
+                peaks[key] = max(peaks.get(key, 0.0), value)
+                top = top or peaks[key]
+            fill(card, None if value is None or not top else value / top)
+        percent = vram_used * 100 / vram_total if vram_used is not None and vram_total else None
+        fill("gpu_vram", None if percent is None else percent / 100, percent is not None and percent >= 90)
+        percent = used * 100 / total if used is not None and total else None
+        fill("ram", None if percent is None else percent / 100, percent is not None and percent >= 90)
+        fill("ram_available", None if available is None or not total else available / total)
+        percent = commit * 100 / limit if commit is not None and limit else None
+        fill("ram_committed", None if percent is None else percent / 100, percent is not None and percent >= 90)
+
         temperatures = data.get("cpuCoreTemperatures")
         if not isinstance(temperatures, list):
             temperatures = []
@@ -6346,7 +6548,7 @@ class Kernel(QWidget):
             while len(self.core_temperature_cards) < len(temperatures):
                 index = len(self.core_temperature_cards)
                 card = MetricCard(f"Core {index + 1}")
-                self.core_temperature_grid.addWidget(card, index // 3, index % 3)
+                self.core_temperature_grid.addWidget(card)
                 self.core_temperature_cards.append(card)
             for index, card in enumerate(self.core_temperature_cards):
                 visible = index < len(temperatures)
@@ -6820,6 +7022,7 @@ class Kernel(QWidget):
 
     def closeEvent(self, e):
         self.hide()  # the window disappears right away; the cleanup below runs after it is gone
+        stop_running_tools()  # never leave a DISM/SFC running on its own: it would block the next repair
         self.revert_display()  # unapplied previews are dropped so they don't outlive the app
         self.save_applied_states()
         if not (self.isMaximized() or self.isFullScreen()):
@@ -6982,6 +7185,7 @@ class Kernel(QWidget):
             def log(msg):
                 job.log(msg)
                 self.popup_log.emit(str(msg))
+            log.progress = lambda fraction, text: self.tweak_progress.emit(-1.0 if fraction is None else float(fraction), str(text))
             for name, fn, target in operations:
                 log(f"== {'Apply ' if target else 'Revert '}{name}")
                 try:
@@ -7016,7 +7220,8 @@ class Kernel(QWidget):
         self.show_result(title, text, "failed" not in text.lower())
 
     def open_log(self):
-        self.result_popup.dismiss()
+        if self.result_popup.ok is not None:  # a running operation keeps its badge and progress bar up
+            self.result_popup.dismiss()
         self.goto(ACTIVITY)
 
     def tweaks_changed(self):

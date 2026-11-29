@@ -1,10 +1,14 @@
 """Tweak implementations. Each task takes a log function."""
+import codecs
 import ctypes
 import glob
 import os
+import queue
 import re
 import shutil
 import subprocess
+import threading
+import time
 import winreg
 
 HKCU, HKLM = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
@@ -517,12 +521,100 @@ SYSTEM_REPAIR_STEPS = (
 ERROR_SUCCESS_REBOOT_REQUIRED = 3010
 
 
-def _run_tool(cmd):
-    """Run a console tool; returns (exit code, text). SFC writes UTF-16, DISM the OEM code page."""
-    r = subprocess.run(cmd, capture_output=True, creationflags=NOWIN, shell=False)
-    raw = r.stdout + r.stderr
-    text = raw.decode("utf-16-le", "replace") if b"\x00" in raw else raw.decode("oem", "replace")
-    return r.returncode, text.replace("\x00", "").replace("\r", "\n")
+RUNNING_TOOLS = set()  # console tools this app started and is waiting for (DISM, SFC)
+
+
+def stop_running_tools():
+    """Stop any repair tool this app started. Called when the app closes: a DISM or SFC left running on its own
+    keeps Windows' servicing lock, and the next repair then waits behind it forever."""
+    for proc in list(RUNNING_TOOLS):
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
+                           creationflags=NOWIN, timeout=10)
+        except Exception:
+            pass
+
+
+def _stop_leftover_tools(log):
+    """Before a repair: end a DISM/SFC that an earlier run left behind (for example the app was closed
+    mid-repair). Two servicing operations cannot run at once, so a new one would just hang without progress."""
+    for image in ("dism.exe", "dismhost.exe", "sfc.exe"):
+        try:
+            listing = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {image}", "/NH"], capture_output=True,
+                                     text=True, creationflags=NOWIN, timeout=15).stdout.lower()
+            if image in listing:
+                log(f"An earlier {image.split('.')[0].upper()} was still running; stopping it so the repair can start.")
+                subprocess.run(["taskkill", "/F", "/T", "/IM", image], capture_output=True,
+                               creationflags=NOWIN, timeout=15)
+        except Exception:
+            pass
+
+
+REPAIR_MARKER = os.path.join(os.environ.get("APPDATA", ""), "kernel", "repair_in_progress")
+
+
+def _reset_servicing(log):
+    """A repair that was cut off (the app closed mid-way) leaves Windows' servicing service half-way through the
+    old job, and the next DISM then waits behind it with no output. Stopping that service clears it."""
+    log("The last repair was interrupted. Resetting Windows' servicing service first (this takes a moment)...")
+    try:
+        subprocess.run(["sc", "stop", "TrustedInstaller"], capture_output=True, creationflags=NOWIN, timeout=30)
+        for _ in range(25):
+            state = subprocess.run(["sc", "query", "TrustedInstaller"], capture_output=True, text=True,
+                                   creationflags=NOWIN, timeout=15).stdout
+            if "STOPPED" in state:
+                return
+            time.sleep(1)
+        subprocess.run(["taskkill", "/F", "/IM", "TiWorker.exe", "/IM", "TrustedInstaller.exe"],
+                       capture_output=True, creationflags=NOWIN, timeout=20)
+    except Exception:
+        pass
+
+
+def _run_tool(cmd, on_percent=None, on_wait=None):
+    """Run a console tool; returns (exit code, text). SFC writes UTF-16, DISM the OEM code page.
+
+    The output is read while the tool runs: DISM and SFC redraw their progress bar in place (with carriage
+    returns, never a newline), so waiting for whole lines or for the process to end showed nothing for minutes.
+    on_percent(p) gets each percentage (0-100) as it is printed; on_wait(seconds) is called about once a second
+    with how long it has been since the last percentage, so a tool that is silent (waiting on Windows) still
+    shows signs of life. stdin is closed so the tool can never sit waiting for input (this app has no console)."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            creationflags=NOWIN, shell=False)
+    RUNNING_TOOLS.add(proc)
+    chunks = queue.Queue()
+
+    def reader():
+        while True:
+            data = proc.stdout.read1(4096)
+            chunks.put(data)
+            if not data:
+                return
+    threading.Thread(target=reader, daemon=True).start()
+    decoder, parts, last = None, [], time.monotonic()
+    percent = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+    while True:
+        try:
+            data = chunks.get(timeout=1.0)
+        except queue.Empty:
+            if on_wait:
+                on_wait(time.monotonic() - last)
+            continue
+        if not data:
+            break
+        if decoder is None:
+            decoder = codecs.getincrementaldecoder("utf-16-le" if b"\x00" in data else "oem")("replace")
+        chunk = decoder.decode(data)
+        parts.append(chunk)
+        found = percent.findall(chunk)
+        if found:
+            last = time.monotonic()
+            if on_percent:
+                on_percent(min(float(found[-1]), 100.0))
+    proc.wait()
+    RUNNING_TOOLS.discard(proc)
+    text = "".join(parts)
+    return proc.returncode, text.replace("\x00", "").replace("\r", "\n")
 
 
 def _tool_result_lines(text):
@@ -541,12 +633,38 @@ def t_system_repair(log):
     total = len(SYSTEM_REPAIR_STEPS)
     results = []
     restart_needed = False
+    progress = getattr(log, "progress", None)  # (overall fraction, text) for the progress bar, if the caller shows one
+    interrupted = os.path.exists(REPAIR_MARKER)
+    _stop_leftover_tools(log)
+    if interrupted:
+        _reset_servicing(log)
+    os.makedirs(os.path.dirname(REPAIR_MARKER), exist_ok=True)
+    open(REPAIR_MARKER, "w").close()  # stays behind if the app is closed mid-repair; removed when a run finishes
     for number, (label, cmd) in enumerate(SYSTEM_REPAIR_STEPS, 1):
         if restart_needed:
             results.append((label, "SKIPPED (restart first)"))
             continue
         log(f"[{number}/{total}] {label}: running (this can take several minutes)...")
-        code, text = _run_tool(cmd)
+        seen = {"shown": -1.0, "logged": -1}
+
+        def on_wait(silent, number=number, label=label, seen=seen, began=time.monotonic()):
+            if progress and silent >= 15:
+                shown = seen["shown"]
+                where = f"{shown:.0f}% · still working" if shown >= 0 else "preparing (can take a few minutes)"
+                took = int(time.monotonic() - began)
+                progress(None, f"Step {number}/{total} · {label} · {where} · {took // 60}:{took % 60:02d}")
+
+        def on_percent(pct, number=number, label=label, seen=seen):
+            if progress and abs(pct - seen["shown"]) >= 0.5:  # not for every tiny step
+                seen["shown"] = pct
+                progress((number - 1 + pct / 100) / total, f"Step {number}/{total} · {label} · {pct:.0f}%")
+            milestone = int(pct // 10) * 10
+            if milestone > seen["logged"] and milestone < 100:
+                seen["logged"] = milestone
+                log(f"[{number}/{total}] {label}: {milestone}%")
+        if progress:
+            progress((number - 1) / total, f"Step {number}/{total} · {label}")
+        code, text = _run_tool(cmd, on_percent, on_wait)
         low = text.lower()
         if code == ERROR_SUCCESS_REBOOT_REQUIRED or re.search(r"restart|reboot", low):
             state, restart_needed = "RESTART REQUIRED", True
@@ -568,6 +686,10 @@ def t_system_repair(log):
         log("A repair needs a restart to finish. Restart Windows before running any more "
             "maintenance operations; the remaining steps were skipped.")
     log("Restart Windows now to finish applying repairs and cleanup.")
+    try:
+        os.remove(REPAIR_MARKER)
+    except OSError:
+        pass
 
 
 def t_game_mode(log):
