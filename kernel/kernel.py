@@ -1633,9 +1633,8 @@ class StatusPill(QWidget):
         so the width only changes when the clock gains a digit, not on every tick."""
         import re
         measured = re.sub(r"\d", "8", self.shown_text())
-        # +3%: scaled displays measure text a little short, and nothing may be cut off
-        self.text_w = math.ceil(QFontMetrics(self.font()).horizontalAdvance(measured) * 1.03) + 2
-        width = min(self.text_w + self.DOT + self.GAP + 2 * self.PAD, 560)
+        self.text_w = QFontMetricsF(self.font()).horizontalAdvance(measured)  # fractional: no rounding drift on scaled displays
+        width = min(math.ceil(self.text_w) + 2 + self.DOT + self.GAP + 2 * self.PAD, 560)
         if width != self.width():
             self.setFixedWidth(width)
         self.update()
@@ -1663,7 +1662,7 @@ class StatusPill(QWidget):
         text = self.shown_text()
         fm = QFontMetrics(self.font())
         room = self.width() - 2 * self.PAD - self.DOT - self.GAP
-        if fm.horizontalAdvance(text) > room:  # only a message longer than the cap is cut
+        if fm.horizontalAdvance(text) > room + 2:  # only a message longer than the cap is cut
             text = fm.elidedText(text, Qt.ElideRight, room)
         start = (self.width() - (self.DOT + self.GAP + min(self.text_w, room))) / 2  # dot + text centred together
         c = QPointF(start + self.DOT / 2, self.H / 2)
@@ -2039,8 +2038,9 @@ class DriveItem(QWidget):
 
 
 class FlowGrid(QLayout):
-    """Cards that fill the row: as many per row as fit at min_width each, the row's width shared evenly between
-    them (the last row too), wrapping to the next row when they no longer fit."""
+    """Cards on a flexible grid: as many columns as fit at min_width each, the width shared evenly between the
+    columns, wrapping to the next row. Every card has the same size (a short last row is not stretched), and
+    because the columns only depend on the available width, every group gets the same card size."""
 
     def __init__(self, parent=None, min_width=270, spacing=10):
         super().__init__(parent)
@@ -2086,16 +2086,16 @@ class FlowGrid(QLayout):
         if not shown:
             return m.top() + m.bottom()
         per_row = max(1, (inner.width() + self.gap) // (self.min_width + self.gap))
+        room = inner.width() - self.gap * (per_row - 1)
+        widths = [room // per_row + (1 if k < room % per_row else 0) for k in range(per_row)]  # same in every row
         for start in range(0, len(shown), per_row):
             row = shown[start:start + per_row]
             height = max(item.sizeHint().height() for item in row)
-            room = inner.width() - self.gap * (len(row) - 1)
             x = inner.x()
             for k, item in enumerate(row):
-                width = room // len(row) + (1 if k < room % len(row) else 0)  # leftover pixels go to the first cards
                 if place:
-                    item.setGeometry(QRect(x, y, width, height))
-                x += width + self.gap
+                    item.setGeometry(QRect(x, y, widths[k], height))
+                x += widths[k] + self.gap
             y += height + self.gap
         return y - self.gap - rect.y() + m.bottom()
 
@@ -2157,9 +2157,12 @@ class MetricCard(QFrame):
         self.value.setObjectName("metricValue")
         self.meter = MeterBar()
         self.meter.hide()
+        self.setMinimumHeight(92)  # every card is the height of one with a bar; the text is centred inside it
+        layout.addStretch(1)
         layout.addWidget(self.title)
         layout.addWidget(self.value)
         layout.addWidget(self.meter)
+        layout.addStretch(1)
 
     def set_bar(self, fraction, alert=False):
         """fraction 0..1 shows the bar, None hides it (no maximum known)."""
