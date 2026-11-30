@@ -3405,7 +3405,8 @@ class SearchDock(QWidget):
     H, GAP = 60, 37
     MAX_GROW = 28  # px of extra width when focused
     GROW_H = 0.05  # extra height at full scale (fraction)
-    HOVER_SCALE = 0.65  # how much of the full grow a hover reaches
+    HOVER_SCALE = 0.45  # how much of the full grow a hover reaches
+    PAD_X, PAD_Y = 16, 2  # the widget is a little bigger than the pill so the pill can grow in sub-pixel steps inside it
     WIDTH = 700  # the dock is a fixed 700px wide and stays centred (shrinks only on narrow windows)
     SUGGESTIONS = ("OBS Studio", "Discord", "Steam", "VLC", "Visual Studio Code", "7-Zip",
                    "Firefox", "Notepad++", "Audacity", "Python")
@@ -3415,11 +3416,15 @@ class SearchDock(QWidget):
         self.page = page
         self.edit = edit
         self.extra = extra  # optional control at the right end of the bar, behind a divider (the Item Type / A-Z switch)
+        self.extra_w = extra.width() if extra is not None else 0  # the switch's own width, before the margin is added
         if extra is not None:
             extra.setParent(self)
+            extra.setMinimumSize(0, 0)  # release its fixed size: the dock gives it a larger, constant geometry
+            extra.setMaximumSize(16777215, 16777215)
             extra.show()
         self._focus = 0.0
         self._base_rect = QRect()
+        self._pill = QRectF()  # the visible bar, in widget coordinates, with fractional size while hover-scaling
         self.backdrop = QPixmap()
         self.backdrop_src = QRectF()
         self.backdrop_k = 1.0
@@ -3542,14 +3547,14 @@ class SearchDock(QWidget):
             return
         dt = min(now - self._hlast, 1 / 30)
         self._hlast = now
-        inside = self.isVisible() and self.rect().adjusted(-10, -10, 10, 10).contains(
-            self.mapFromGlobal(QCursor.pos()))
+        inside = self.isVisible() and self._pill.adjusted(-10, -10, 10, 10).contains(
+            QPointF(self.mapFromGlobal(QCursor.pos())))
         self._htarget = 1.0 if inside else 0.0
-        self._hgoal += (self._htarget - self._hgoal) * (1 - math.exp(-dt / 0.06))
+        self._hgoal += (self._htarget - self._hgoal) * (1 - math.exp(-dt / 0.07))
         before = self._hover
         steps = int(dt / 0.004) + 1
         h = dt / steps
-        w = 22.0  # spring stiffness
+        w = 19.0  # spring stiffness (lower = slower, softer)
         for _ in range(steps):
             self._hvel += (-w * w * (self._hover - self._hgoal) - 2 * w * self._hvel) * h  # damping ratio 1
             self._hover += self._hvel * h
@@ -3590,19 +3595,26 @@ class SearchDock(QWidget):
         # side margin and the focused field would be clipped by the window edges.
         room = max(0, self.parentWidget().width() - self._base_rect.width() - 16)  # never wider than the window
         amount = self.HOVER_SCALE * self._hover  # only hovering scales the dock; focusing no longer does
-        grow = min(0.04 * self._base_rect.width(), self.MAX_GROW, room) * amount
-        width = int(round((self._base_rect.width() + grow) / 2.0)) * 2  # even sizes keep the centre on a whole
-        height = int(round(self._base_rect.height() * (1.0 + self.GROW_H * amount) / 2.0)) * 2  # pixel: no 1px jitter
-        center = self._base_rect.center()
-        self.setGeometry(QRect(center.x() - width // 2, center.y() - height // 2, width, height))
-        search_w = self.width()
+        bw, bh = self._base_rect.width(), self._base_rect.height()
+        grow_w = min(0.04 * bw, self.MAX_GROW, room) * amount
+        grow_h = bh * self.GROW_H * amount
+        # The widget never changes size while hovering; only the painted pill does, in fractional pixels with
+        # anti-aliased edges, so the growth is smooth instead of stepping a whole pixel at a time.
+        self.setGeometry(self._base_rect.adjusted(-self.PAD_X, -self.PAD_Y, self.PAD_X, self.PAD_Y))
+        self._pill = QRectF(self.PAD_X - grow_w / 2, self.PAD_Y - grow_h / 2, bw + grow_w, bh + grow_h)
+        left, top = round(self._pill.left()), round(self._pill.top())
+        width, height = round(self._pill.right()) - left, round(self._pill.bottom()) - top
+        search_w = width
         if self.extra is not None:  # the switch fills the right end of the bar, exactly as tall as the bar
-            search_w = self.width() - self.extra.width()
-            self.extra.setFixedHeight(self.height())
-            self.extra.move(search_w, 0)
+            fw = self.extra_w
+            search_w = width - fw
+            # constant widget (never moves or resizes), with room for the bar's growth around it ...
+            self.extra.setGeometry(QRect(bw - fw, 0, fw + 2 * self.PAD_X, bh + 2 * self.PAD_Y))
+            # ... and it draws itself into the fractional right end of the pill
+            self.extra.set_area(QRectF(self._pill.right() - bw, self._pill.top(), fw, self._pill.height()))
             self.extra.raise_()
-        self.edit.setGeometry(QRect(0, 0, search_w, self.height()))
-        self.clear_btn.move(search_w - self.clear_btn.width() - 14, (self.height() - self.clear_btn.height()) // 2)
+        self.edit.setGeometry(QRect(left, top, search_w, height))
+        self.clear_btn.move(left + search_w - self.clear_btn.width() - 14, top + (height - self.clear_btn.height()) // 2)
         self.clear_btn.raise_()
 
     def hold_backdrop(self, ms):
@@ -3651,15 +3663,15 @@ class SearchDock(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = self._pill.adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(r, 16, 16)
         p.setClipPath(path)
         p.fillPath(path, QColor(14, 14, 14, 235))
         if not self.backdrop.isNull():
-            dx = (self.width() - self._base_rect.width()) / 2 * self.backdrop_k
-            dy = (self.height() - self._base_rect.height()) / 2 * self.backdrop_k
-            p.drawPixmap(QRectF(self.rect()), self.backdrop, self.backdrop_src.adjusted(-dx, -dy, dx, dy))
+            dx = (self._pill.width() - self._base_rect.width()) / 2 * self.backdrop_k
+            dy = (self._pill.height() - self._base_rect.height()) / 2 * self.backdrop_k
+            p.drawPixmap(self._pill, self.backdrop, self.backdrop_src.adjusted(-dx, -dy, dx, dy))
             p.fillPath(path, QColor(14, 14, 14, 110))
         p.setClipping(False)
         if self.ph_text and self.ph_alpha > 0.01:
@@ -3668,18 +3680,18 @@ class SearchDock(QWidget):
             if not self.edit.text():  # remember where the empty caret sits; typing moves the caret, not this
                 cr = self.edit.cursorRect()
                 if cr.height() > 0:
-                    self.ph_x = cr.x() + 7
+                    self.ph_x = self._pill.left() + cr.x() + 7
             x = self.ph_x
             # Centre the letters themselves: a line box also holds the descender gap, which makes text
             # centred by its line box look a little low. Put the middle of the cap height on the middle.
-            baseline = self.height() / 2 + QFontMetricsF(self.edit.font()).capHeight() / 2
+            baseline = self._pill.center().y() + QFontMetricsF(self.edit.font()).capHeight() / 2
             p.drawText(QPointF(x, baseline), self.ph_text)
         p.setPen(QPen(QColor(255, 255, 255, 32), 1))
         p.drawPath(path)
         if self.extra is not None:  # thin divider between the search field and the switch
-            x = self.width() - self.extra.width() + 0.5
+            x = self._pill.right() - self.extra_w + 0.5
             p.setPen(QPen(QColor(255, 255, 255, 30), 1))
-            p.drawLine(QPointF(x, 16), QPointF(x, self.height() - 16))
+            p.drawLine(QPointF(x, self._pill.top() + 16), QPointF(x, self._pill.bottom() - 16))
 
 
 def blurred(pm, radius=18):
@@ -3914,6 +3926,7 @@ class SegmentedFilter(QWidget):
     def __init__(self, options, height=40, text_pad=36, min_seg=ROW_ACTION_BUTTON_WIDTH, radius=None, flat=False):
         super().__init__()
         self.flat = flat  # flat: no track of its own, the surface behind it (the dock's frosted pill) shows through
+        self.area = None  # optional fractional rect (widget coordinates) to draw in instead of the whole widget
         if flat:
             self.PAD = 10  # inside the 60px bar the segments keep a normal 40px height
         if radius is not None:
@@ -3969,8 +3982,13 @@ class SegmentedFilter(QWidget):
         self._pos = float(i)
         self.update()
 
+    def set_area(self, rect):
+        self.area = rect
+        self.update()
+
     def _segment_at(self, x):
-        return max(0, min(len(self.options) - 1, int((x - self.PAD) // self.seg_w)))
+        ox = self.area.left() if self.area is not None else 0.0
+        return max(0, min(len(self.options) - 1, int((x - ox - self.PAD) // self.seg_w)))
 
     def mouseMoveEvent(self, e):
         over = self._segment_at(e.position().x())
@@ -3999,7 +4017,7 @@ class SegmentedFilter(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        r = QRectF(self.rect())
+        r = self.area if self.area is not None else QRectF(self.rect())
         if not self.flat:
             track = QPainterPath()
             track.addRoundedRect(r, self.RADIUS, self.RADIUS)
@@ -4009,7 +4027,7 @@ class SegmentedFilter(QWidget):
             p.setPen(QPen(QColor(255, 255, 255, 14), 1))
             p.drawPath(edge)
         inset = self.PAD
-        thumb = QRectF(inset + self._pos * self.seg_w, inset, self.seg_w, self.height() - inset * 2)
+        thumb = QRectF(r.left() + inset + self._pos * self.seg_w, r.top() + inset, self.seg_w, r.height() - inset * 2)
         rad = self.RADIUS - inset + 2
         thumb_path = QPainterPath()
         thumb_path.addRoundedRect(thumb, rad, rad)
@@ -4019,7 +4037,7 @@ class SegmentedFilter(QWidget):
         thumb_edge.addRoundedRect(thumb.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
         p.drawPath(thumb_edge)
         for i, (text, _) in enumerate(self.options):
-            seg = QRectF(inset + i * self.seg_w, 0, self.seg_w, self.height())
+            seg = QRectF(r.left() + inset + i * self.seg_w, r.top(), self.seg_w, r.height())
             near = 1.0 - min(1.0, abs(self._pos - i))  # 1 under the thumb, 0 away from it
             base = 122 + 70 * self._hov[i]
             v = int(base + (255 - base) * near)
