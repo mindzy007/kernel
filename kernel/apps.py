@@ -95,6 +95,7 @@ CATALOG = [
     ("Utilities", "Blur AutoClicker", "Blur009.BlurAutoClicker", "github.com"),
     ("Utilities", "IObit Unlocker", "IObit.IObitUnlocker", "iobit.com"),
     ("Utilities", "MacType", "MacType.MacType", "github.com"),
+    ("Utilities", "Better ClearType Tuner", "bp2008.BetterClearTypeTuner", "github.com"),
     ("Utilities", "ParkControl", "BitSum.ParkControl", "bitsum.com"),
     ("Utilities", "Cloudflare WARP", "Cloudflare.Warp", "cloudflare.com"),
     ("Utilities", "Malwarebytes", "Malwarebytes.Malwarebytes", "malwarebytes.com"),
@@ -264,9 +265,27 @@ def _latest_nvidia_app():
     return {}
 
 
+def _latest_cleartype_tuner():
+    """Better ClearType Tuner is a portable zip on GitHub, with no winget package: read its newest release."""
+    repo = "bp2008/BetterClearTypeTuner"
+    data, _ = _get(f"https://api.github.com/repos/{repo}/releases/latest")
+    if not data:
+        return {}
+    try:
+        release = json.loads(data.decode("utf-8", "replace"))
+    except ValueError:
+        return {}
+    for asset in release.get("assets") or []:
+        if re.fullmatch(r"BetterClearTypeTuner.*\.zip", asset.get("name", ""), re.I) and asset.get("browser_download_url"):
+            return {"url": asset["browser_download_url"], "version": re.sub(r"^v", "", release.get("tag_name", "")),
+                    "sha": None, "type": "zip", "home": f"https://github.com/{repo}"}
+    return {}
+
+
 # Apps whose winget manifest lags (or does not exist): the version is read from the publisher instead
-LATEST = {"Wagnardsoft.DisplayDriverUninstaller": _latest_ddu, "Nvidia.NvidiaApp": _latest_nvidia_app}
-NO_WINGET = {"Nvidia.NvidiaApp"}  # no winget package at all, so winget is never a fallback
+LATEST = {"Wagnardsoft.DisplayDriverUninstaller": _latest_ddu, "Nvidia.NvidiaApp": _latest_nvidia_app,
+          "bp2008.BetterClearTypeTuner": _latest_cleartype_tuner}
+NO_WINGET = {"Nvidia.NvidiaApp", "bp2008.BetterClearTypeTuner"}  # no winget package at all, so winget is never a fallback
 
 
 def _resolve_latest(pkg_id):
@@ -500,6 +519,30 @@ def install(pkg_id, job):
     return ok
 
 
+def _unpack_portable(pkg_id, job):
+    """A portable app shipped as a zip: extract it under %LOCALAPPDATA%\\kernel\\apps and open its program."""
+    import zipfile
+    name = pkg_id.split(".")[-1]
+    target = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "kernel", "apps", name)
+    job.update(progress=-1, message="Extracting…")
+    try:
+        os.makedirs(target, exist_ok=True)
+        with zipfile.ZipFile(job.path) as z:
+            z.extractall(target)  # zipfile strips absolute paths and ".." parts
+    except (zipfile.BadZipFile, OSError):
+        job.fail_msg = "Could not extract the download"
+        return False
+    exes = [os.path.join(root, f) for root, _, files in os.walk(target) for f in files if f.lower().endswith(".exe")]
+    if not exes:
+        job.fail_msg = "The download has no program inside"
+        return False
+    exe = sorted(exes, key=lambda x: ("arm64" in x.lower(), len(x)))[0]  # the regular build, not the ARM64 one
+    os.startfile(exe)
+    job.done_msg = "Extracted and opened"
+    job.log(f"   Extracted to {target}")
+    return True
+
+
 def install_direct(pkg_id, job):
     job.update(progress=-1, message="Looking up publisher download?")
     info = show(pkg_id)
@@ -507,8 +550,10 @@ def install_direct(pkg_id, job):
         job.fail_msg = "Could not reach the publisher"
         return False
     dest = os.path.join(tempfile.gettempdir(), "kernel-installers")
-    if not fetch_file(info["url"], dest, None, "exe", job):
+    if not fetch_file(info["url"], dest, None, info.get("type") or "exe", job):
         return False
+    if info.get("type") == "zip":
+        return _unpack_portable(pkg_id, job)
     job.update(progress=-1, message="Launching installer?")
     os.startfile(job.path)
     job.done_msg = "Installer opened"

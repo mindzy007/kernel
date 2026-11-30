@@ -20,7 +20,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGradient, QFontMetrics, QFontMetricsF, QIcon, QTransform, QImage, QLinearGradient,
-    QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTextCursor,
+    QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTextCursor,
 )
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QButtonGroup, QFileDialog, QFrame, QGraphicsBlurEffect, QGraphicsDropShadowEffect, QGraphicsEffect,
@@ -57,24 +57,26 @@ ACCENTS = (("White", "#ffffff"), ("Blue", "#5b9cff"), ("Violet", "#a78bfa"), ("P
 CATEGORY_COLORS = {"Apps": "#bf5af2", "Games": "#30d158", "Documents & files": "#0a84ff",
                    "System": "#64646a", "Other": "#9a9aa0"}
 FREE_COLOR = "#c8c8cd"  # free space: a soft off-white
+UI_SCALES = ((0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%"))
+UI_SCALE = 1.0  # the scale this run started with (set from the saved choice before the window is created)
 
 QSS = f"""
 * {{ font-family: 'Segoe UI Variable Text', 'Segoe UI'; color: {TEXT}; }}
 QWidget#window, QWidget#content {{ background: {BG}; }}
 QScrollArea {{ border: none; background: {BG}; }}
 QLabel {{ background: transparent; }}
-#muted {{ color: {MUTED}; font-size: 14px; }}
-#h1 {{ font-size: 28px; font-weight: 500; }}
+#muted {{ color: {MUTED}; font-size: 13px; }}
+#h1 {{ font-size: 22px; font-weight: 500; }}
 #title {{ font-size: 30px; font-weight: 500; padding-left: 13px; }}
-#section {{ color: {MUTED}; font-size: 14px; padding-left: 13px; }}
+#section {{ color: {MUTED}; font-size: 13px; padding-left: 13px; }}
 #sidebar {{ background: {SIDEBAR_BG}; border: none; }}
 #footer {{ background: {BG}; border-top: 1px solid {BORDER}; }}
 QLineEdit#search {{ background: #161616; border: 1px solid #262626; border-radius: 12px;
-                   padding: 13px 16px; font-size: 16px; selection-background-color: #444444; }}
+                   padding: 13px 16px; font-size: 15px; selection-background-color: #444444; }}
 QLineEdit#search:focus {{ border-color: #4a4a4a; }}
 #row {{ background: transparent; border: none; border-radius: 14px; }}
 QPlainTextEdit, QTextEdit#logView {{ background: transparent; border: 1px solid {BORDER}; border-radius: 12px; padding: 12px;
-                 font-family: 'Cascadia Mono', Consolas; font-size: 14px; color: #bdbdbd; }}
+                 font-family: 'Cascadia Mono', Consolas; font-size: 13px; color: #bdbdbd; }}
 QTextEdit#logView {{ padding: 12px 24px 12px 12px; }}
 #metric {{ background: #0f0f0f; border: 1px solid {BORDER}; border-radius: 12px; }}
 #metricValue {{ font-size: 22px; font-weight: 500; }}
@@ -213,6 +215,7 @@ class Config:
         self.cpu_temp_mode = "average"
         self.caption_style = "windows"
         self.accent = ACCENTS[0][1]
+        self.ui_scale = 1.0  # applied at the next start: Qt reads the scale factor before any window exists
         self.nvidia_displays = {}
         self.legacy_display = None
         self.win_size = None
@@ -238,6 +241,8 @@ class Config:
             self.cpu_temp_mode = d["cpu_temp_mode"]
         if d.get("caption_style") in ("windows", "mac"):
             self.caption_style = d["caption_style"]
+        if isinstance(d.get("ui_scale"), (int, float)) and not isinstance(d["ui_scale"], bool) and 0.75 <= d["ui_scale"] <= 2.0:
+            self.ui_scale = float(d["ui_scale"])
         if isinstance(d.get("accent"), str) and d["accent"].lower() in [c for _, c in ACCENTS]:
             self.accent = d["accent"].lower()
         gamma_ok = lambda g: type(g) is int and 40 <= g <= 280
@@ -267,6 +272,7 @@ class Config:
                            "smooth_scroll": self.smooth_scroll,
                            "cpu_temp_mode": self.cpu_temp_mode,
                            "accent": self.accent,
+                           "ui_scale": self.ui_scale,
                            "caption_style": self.caption_style,
                            "nvidia_displays": self.nvidia_displays,
                            "bug_times": self.bug_times,
@@ -434,7 +440,7 @@ class Button(AnimButton):
     KINDS = {
         "ghost": dict(base=(17, 17, 17), text=(240, 240, 240), size=15, weight=QFont.Normal,
                       px=22, py=11, r=11, dis=(13, 13, 13), dis_text=(90, 90, 90)),
-        "accent": dict(base=(236, 90, 190), text=(255, 255, 255), size=16, weight=QFont.Medium,
+        "accent": dict(base=(236, 90, 190), text=(255, 255, 255), size=15, weight=QFont.Medium,
                        px=36, py=15, r=16, dis=(30, 30, 30), dis_text=(100, 100, 100)),
     }
     KINDS["pill"] = KINDS["ghost"]
@@ -589,7 +595,7 @@ class NavButton(AnimButton):
         self.a_sel = QPropertyAnimation(self, b"sel", self)
         self.toggled.connect(lambda c: self.go(self.a_sel, 1.0 if c else 0.0, 220))
         f = QFont(self.font())
-        f.setPixelSize(16)
+        f.setPixelSize(15)
         f.setWeight(QFont.Normal)
         self.setFont(f)
 
@@ -728,8 +734,8 @@ class AppIcon(QWidget):
             # no logo: a single white letter on the tile
             p.setPen(QColor(255, 255, 255, 235))
             f = p.font()
-            f.setWeight(QFont.DemiBold)
-            f.setPixelSize(16)
+            f.setWeight(QFont.Medium)
+            f.setPixelSize(15)
             p.setFont(f)
             p.drawText(r.adjusted(0, -1, 0, -1), Qt.AlignCenter, self.name[:1].upper())
 
@@ -908,7 +914,7 @@ class Toggle(QWidget):
         p.setPen(QColor(105, 105, 110) if t < 0.5 else QColor(70, 70, 74))
         f = QFont(self.font())
         f.setPixelSize(10)
-        f.setWeight(QFont.Bold)
+        f.setWeight(QFont.Medium)
         p.setFont(f)
         p.drawText(QRectF(6, 0, 12, 26), Qt.AlignCenter, "O")
         p.drawText(QRectF(28, 0, 12, 26), Qt.AlignCenter, "I")
@@ -1025,7 +1031,7 @@ class SpecRow(HoverFrame):
         self.name.setFixedWidth(150)
         self.value = QLabel(value)
         self.value.setWordWrap(True)
-        self.value.setStyleSheet("font-size: 16px;")
+        self.value.setStyleSheet("font-size: 15px;")
         self.hint = QLabel("")
         self.hint.setObjectName("muted")
         self.hint.setFixedWidth(92)
@@ -1125,7 +1131,7 @@ class PathChip(QWidget):
         self.setFont(f)
         self.fm = QFontMetrics(f)
         bold = QFont(f)
-        bold.setWeight(QFont.DemiBold)
+        bold.setWeight(QFont.Medium)
         self.bold, self.label = bold, "Open in Explorer \u2197"
         self.label_w = QFontMetrics(bold).horizontalAdvance(self.label)
         self.setFixedHeight(self.H)
@@ -1231,12 +1237,13 @@ class Row(HoverFrame):
         text.setSpacing(3)
         self.title = title
         t = QLabel(title)
-        t.setStyleSheet("font-size: 17px;")
+        t.setStyleSheet("font-size: 15px; font-weight: 500;")
         t.setWordWrap(True)
         # a word-wrapped label shrinks to a narrow column inside a box layout and breaks titles early;
         # reserve the title's full single-line width (capped, so narrow windows still wrap it)
         title_font = QFont(t.font())
-        title_font.setPixelSize(17)
+        title_font.setPixelSize(15)
+        title_font.setWeight(QFont.Medium)
         self.title_adv = QFontMetrics(title_font).horizontalAdvance(title)
         t.setMinimumWidth(min(self.title_adv + 2, 520))
         self.title_label = t
@@ -1259,31 +1266,20 @@ class Row(HoverFrame):
         lay.addLayout(self.right)
 
 
-class DotPie(QWidget):
-    """A drive's usage as a gauge made of rounded squares. Every square is the same share of the drive. The used
-    categories fill the grid from the bottom up in their own colours, biggest at the bottom and smallest on top
-    (back and forth like a snake, so each stays one connected block); the free space above them is shown as
-    faint empty squares, like the unfilled part of a tank. Squares rise in from the bottom; hovering one lifts
-    its whole group."""
+class RingGauge(QWidget):
+    """A drive's usage as a ring of soft-cornered segments, one per category, biggest first from the top and clockwise, with
+    the free space as a faint arc at the end. The arcs draw themselves on when the panel opens; hovering one lifts
+    it (slightly larger, lighter) and fades the others. The used total sits in the middle."""
     hovered = Signal(int)
-    COLS, ROWS, PITCH, CELL = 16, 16, 15.4, 11.4  # PITCH - CELL is the gap between squares
+    R, W, GAP, C = 100.0, 18.0, 3.0, 3.0  # ring radius, ring thickness, gap between segments, corner radius
 
     def __init__(self):
         super().__init__()
         self.setFixedSize(260, 250)
         self.setMouseTracking(True)
         self.slices = []  # (name, bytes, "#rrggbb")
-        self.owner = []  # slice index of every square, in fill order (bottom row first)
+        self.spans = {}  # slice index -> (start, end) along the ring's centre line, in px, clockwise from the top
         self._sweep, self.hover, self.pops = 1.0, -1, []
-        pts, norm = [], []  # fill order: bottom row first, then back and forth up the grid (a snake)
-        for row in range(self.ROWS):
-            for col in (range(self.COLS) if row % 2 == 0 else range(self.COLS - 1, -1, -1)):
-                pts.append(((col - (self.COLS - 1) / 2) * self.PITCH, ((self.ROWS - 1) / 2 - row) * self.PITCH))
-                # 0 at the bottom .. 1 at the top, with a slight left-to-right lean so each row ripples in
-                norm.append((row + 0.35 * col / (self.COLS - 1)) / (self.ROWS - 1 + 0.35))
-        self.N = len(pts)
-        self.norm = norm
-        self.pts = pts
         self.sweep_anim = QVariantAnimation(self)
         self.sweep_anim.setDuration(1300)
         self.sweep_anim.setEasingCurve(bezier_curve(0.22, 0.61, 0.36, 1.0))  # smooth ease-out, no hard start or stop
@@ -1304,7 +1300,7 @@ class DotPie(QWidget):
 
     def _ease(self):
         now = time.perf_counter()  # ease by real elapsed time, so it is equally smooth at any frame rate
-        k = 1 - math.exp(-min(now - self._last, 0.05) / 0.19)
+        k = 1 - math.exp(-min(now - self._last, 0.05) / 0.26)
         self._last = now
         busy = False
         for i, v in enumerate(self.pops):
@@ -1330,36 +1326,62 @@ class DotPie(QWidget):
         self.sweep_anim.setEndValue(1.0)
         self.sweep_anim.start()
 
-    def _allocate(self):
-        """How many squares each slice gets: proportional, every non-empty slice at least one."""
-        total = sum(s[1] for s in self.slices) or 1
-        raw = [s[1] / total * self.N for s in self.slices]
-        counts = [int(r) for r in raw]
-        order = sorted(range(len(raw)), key=lambda i: raw[i] - counts[i], reverse=True)
-        for i in order[:self.N - sum(counts)]:
-            counts[i] += 1
-        for i, c in enumerate(counts):
-            if c == 0 and self.slices[i][1] > 0:
-                counts[max(range(len(counts)), key=lambda k: counts[k])] -= 1
-                counts[i] = 1
-        return counts
-
-    def _assign(self, counts):
-        """Which group owns each square: used categories from the bottom up, biggest first, free space last."""
-        owner = []
-        for s in sorted(range(len(counts)), key=lambda k: (self.slices[k][0] == "Free", -self.slices[k][1])):
-            owner += [s] * counts[s]
-        return owner
+    def _layout(self):
+        """Arc lengths proportional to size, but never shorter than a small rounded pill: a tiny category stays
+        visible (and hoverable) and the extra length is taken from the big ones."""
+        circ = 2 * math.pi * self.R
+        total = sum(sl[1] for sl in self.slices) or 1
+        used = sorted((i for i, sl in enumerate(self.slices) if sl[0] != "Free"), key=lambda i: -self.slices[i][1])
+        free = [i for i, sl in enumerate(self.slices) if sl[0] == "Free"]
+        lens = {i: self.slices[i][1] / total * circ for i in used}
+        floor = 2 * self.C + self.GAP + 3  # the narrowest a segment gets: a small soft-cornered block
+        deficit = sum(max(0.0, floor - n) for n in lens.values())
+        lens = {i: max(n, floor) for i, n in lens.items()}
+        donors = [i for i, n in lens.items() if n > floor * 2]
+        pool = sum(lens[i] for i in donors)
+        if deficit and pool:
+            for i in donors:
+                lens[i] -= deficit * lens[i] / pool
+        self.spans, pos = {}, 0.0
+        for i in used:
+            self.spans[i] = (pos, pos + lens[i])
+            pos += lens[i]
+        for i in free:
+            self.spans[i] = (pos, circ)
 
     def set_slices(self, slices):
         slices = [s for s in slices if s[1] > 0]
         if slices == self.slices:
             return
         self.slices = slices
-        self.owner = self._assign(self._allocate())
+        self._layout()
         self.pops = [0.0] * len(slices)
         self.hover = -1
         self.replay()
+
+    def _arc(self, p, a0, a1, reveal, radius, color):
+        """One segment occupying the slot a0..a1 (px along the ring), drawn on up to `reveal`. The corners are
+        rounded by growing a slightly smaller sector outward by C with round joins, then filling it once."""
+        inset = self.C + self.GAP / 2
+        start = a0 + inset
+        end = min(a1 - inset, max(start, reveal - self.C))
+        if reveal <= a0 or end < start:
+            return
+        cx, cy = self.width() / 2, self.height() / 2
+        r_out, r_in = radius + self.W / 2 - self.C, radius - self.W / 2 + self.C
+        outer = QRectF(cx - r_out, cy - r_out, r_out * 2, r_out * 2)
+        inner = QRectF(cx - r_in, cy - r_in, r_in * 2, r_in * 2)
+        deg0 = 90 - math.degrees(start / self.R)  # Qt measures from 3 o'clock, counter-clockwise
+        span = -math.degrees(max(end - start, 0.2) / self.R)
+        core = QPainterPath()
+        core.arcMoveTo(outer, deg0)
+        core.arcTo(outer, deg0, span)
+        core.arcTo(inner, deg0 + span, -span)
+        core.closeSubpath()
+        grow = QPainterPathStroker()
+        grow.setWidth(self.C * 2)
+        grow.setJoinStyle(Qt.RoundJoin)
+        p.fillPath(core.united(grow.createStroke(core)), color)
 
     def paintEvent(self, _):
         if not self.slices:
@@ -1367,43 +1389,59 @@ class DotPie(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        cx, cy = self.width() / 2, self.height() / 2
+        circ = 2 * math.pi * self.R
+        t = min(1.0, self._sweep)
+        reveal = (1 - (1 - t) ** 3) * circ  # arcs draw on clockwise from the top
         dim = max(self.pops) if self.pops else 0.0
-        colors = [QColor(sl[2]) for sl in self.slices]
-        for idx, (x, y) in enumerate(self.pts):
-            # bottom row first, top row last, with a wide overlap so the squares rise like a ripple
-            appear = min(1.0, max(0.0, (self._sweep * 1.9 - self.norm[idx]) / 0.9))
-            if appear <= 0:
-                continue
-            e = appear * appear * (3 - 2 * appear)  # each square eases in on its own (smoothstep)
-            g = self.owner[idx]
-            pop = self.pops[g]
+        order = sorted(range(len(self.slices)), key=lambda i: self.pops[i])  # the hovered one is drawn last
+        for i in order:
+            name, _size, hexcolor = self.slices[i]
+            pop = self.pops[i]
             pop = pop * pop * (3 - 2 * pop)
-            half = self.CELL / 2 * (0.3 + 0.7 * e)  # starts at 30% size: nothing pops out of thin air; hover never resizes
-            k = dim * (1 - pop)  # 0 for the hovered group, up to 1 for the others
-            empty = self.slices[g][0] == "Free"  # free space is drawn as faint, empty squares
-            ghost = 0.16 + 0.3 * pop if empty else 1.0
-            p.setOpacity(e * ghost * (1 - 0.6 * k))  # the others fade, so the hovered group stands out
-            c = colors[g]
-            if pop > 0.01 and not empty:  # the hovered group gets lighter and a thin outline, so dark colours read as selected too
-                t = (0.10 + 0.22 * (1 - c.lightness() / 255)) * pop  # darker colours are lifted more
-                c = QColor(int(c.red() + (255 - c.red()) * t), int(c.green() + (255 - c.green()) * t),
-                           int(c.blue() + (255 - c.blue()) * t))
-                p.setPen(QPen(QColor(255, 255, 255, int(38 * pop)), 1))
-            else:
-                p.setPen(Qt.NoPen)
-            p.setBrush(c)
-            p.drawRoundedRect(QRectF(cx + x - half, cy + y - half, half * 2, half * 2), half * 0.34, half * 0.34)
+            empty = name == "Free"  # free space is a faint arc, like the empty part of a gauge
+            c = QColor(hexcolor)
+            if pop > 0.01 and not empty:  # the hovered arc gets lighter, so dark colours read as selected too
+                lift = (0.04 + 0.10 * (1 - c.lightness() / 255)) * pop
+                c = QColor(int(c.red() + (255 - c.red()) * lift), int(c.green() + (255 - c.green()) * lift),
+                           int(c.blue() + (255 - c.blue()) * lift))
+            ghost = 0.16 + 0.12 * pop if empty else 1.0
+            p.setOpacity(ghost * (1 - 0.32 * dim * (1 - pop)))  # the others dim a little, so the hovered one stands out
+            a0, a1 = self.spans[i]
+            self._arc(p, a0, a1, reveal, self.R + 1.5 * pop, c)
+        # the used total in the middle
+        used = sum(sl[1] for sl in self.slices if sl[0] != "Free")
+        total = sum(sl[1] for sl in self.slices)
+        p.setOpacity(min(1.0, self._sweep * 2))
+        big = QFont(self.font())
+        big.setPixelSize(30)
+        big.setWeight(QFont.Medium)
+        p.setFont(big)
+        p.setPen(QColor(TEXT))
+        mid = self.rect().adjusted(0, -12, 0, -12)
+        p.drawText(mid, Qt.AlignCenter, apps.human(used))
+        small = QFont(self.font())
+        small.setPixelSize(13)
+        p.setFont(small)
+        p.setPen(QColor(MUTED))
+        p.drawText(self.rect().adjusted(0, 34, 0, 34), Qt.AlignCenter, f"of {apps.human(total)} used")
 
     def _hit(self, pos):
         cx, cy = self.width() / 2, self.height() / 2
-        best, best_d = -1, (self.PITCH * 0.75) ** 2  # the gaps between squares count too: no dead spots
-        for idx, (x, y) in enumerate(self.pts):
-            if self._sweep * 1.9 - self.norm[idx] <= 0:  # squares that have not appeared yet can't be hovered
-                continue
-            d = (pos.x() - cx - x) ** 2 + (pos.y() - cy - y) ** 2
-            if d <= best_d:
-                best, best_d = self.owner[idx], d
+        dx, dy = pos.x() - cx, pos.y() - cy
+        if abs(math.hypot(dx, dy) - self.R) > self.W / 2 + 8:  # on the ring, with a little room either side
+            return -1
+        angle = math.atan2(dx, -dy)  # 0 at the top, growing clockwise
+        if angle < 0:
+            angle += 2 * math.pi
+        along = angle * self.R
+        circ = 2 * math.pi * self.R
+        if along > (1 - (1 - min(1.0, self._sweep)) ** 3) * circ:  # arcs that have not drawn on yet can't be hovered
+            return -1
+        best, best_d = -1, 1e9
+        for i, (a0, a1) in self.spans.items():
+            d = 0.0 if a0 <= along <= a1 else min(abs(along - a0), abs(along - a1))  # the gaps count: no dead spots
+            if d < best_d:
+                best, best_d = i, d
         return best
 
     def _set_hover(self, idx):
@@ -1422,7 +1460,7 @@ class DotPie(QWidget):
             self.settle.stop()
         elif idx != self._pending or not self.settle.isActive():
             self._pending = idx
-            self.settle.start(110 if idx < 0 else 30)  # leaving is slower than switching: no flicker in the gaps
+            self.settle.start(90 if idx < 0 else 12)  # leaving is slower than switching: no flicker in the gaps
 
     def leaveEvent(self, e):
         self._pending = -1
@@ -1476,7 +1514,7 @@ def _clear_layout(layout):
 class FadeText(QWidget):
     """One centred line of text. When it changes, the old text fades out completely, then the new text fades in."""
 
-    def __init__(self, width, height, size=14):
+    def __init__(self, width, height, size=13):
         super().__init__()
         self.setFixedSize(width, height)
         f = QFont(self.font())
@@ -1710,14 +1748,14 @@ class DrivePanel(QWidget):
         lay.setSpacing(36)
         left = QVBoxLayout()
         left.setSpacing(2)  # pie, drive line and highlighted-item line sit close together
-        self.pie = DotPie()
+        self.pie = RingGauge()
         self.pie.hovered.connect(self._hover)
         self.caption = QLabel("")
         self.caption.setAlignment(Qt.AlignCenter)
         self.caption.setFixedWidth(self.LEFT_W)
         cap_font = QFont(self.caption.font())
         cap_font.setPixelSize(15)
-        cap_font.setWeight(QFont.DemiBold)
+        cap_font.setWeight(QFont.Medium)
         self.caption.setFont(cap_font)
         self.detail = FadeText(self.LEFT_W, 20)
         left.addWidget(self.pie, 0, Qt.AlignHCenter)
@@ -1767,7 +1805,7 @@ class DrivePanel(QWidget):
         a = QLabel(label)
         a.setObjectName("muted")
         b = QLabel(value)
-        b.setStyleSheet(f"font-size: 23px; font-weight: 600; color: {color};")
+        b.setStyleSheet(f"font-size: 22px; font-weight: 500; color: {color};")
         c = QLabel(sub)
         c.setObjectName("muted")
         for w in (a, b, c):
@@ -1777,7 +1815,7 @@ class DrivePanel(QWidget):
     def _heading(self, text):
         h = QLabel(text)
         h.setObjectName("muted")
-        h.setStyleSheet("font-size: 13px; letter-spacing: 1px;")
+        h.setStyleSheet("font-size: 13px;")
         return h
 
     def _line(self, color, name, size, pct):
@@ -1786,7 +1824,7 @@ class DrivePanel(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(12)
         dot = TintLabel("\u25cf", color)
-        dot.setStyleSheet("font-size: 12px;")
+        dot.setStyleSheet("font-size: 13px;")
         nm = TintLabel(name, TEXT)
         nm.setStyleSheet("font-size: 15px; font-weight: 500;")
         sz = TintLabel(size, TEXT)
@@ -1855,7 +1893,7 @@ class DrivePanel(QWidget):
         self.right.addLayout(stats)
         if categories:
             self.right.addSpacing(2)
-            self.right.addWidget(self._heading("BREAKDOWN"))
+            self.right.addWidget(self._heading("Breakdown"))
             col = QVBoxLayout()
             col.setSpacing(9)
             for name, size, color in self.pie.slices:
@@ -1866,7 +1904,7 @@ class DrivePanel(QWidget):
         folders = [f for f in folders if f[1] > 0][:5]
         if folders:
             self.right.addSpacing(2)
-            self.right.addWidget(self._heading("BIGGEST FOLDERS"))
+            self.right.addWidget(self._heading("Biggest folders"))
             col = QVBoxLayout()
             col.setSpacing(9)
             top = folders[0][1] or 1
@@ -2357,7 +2395,7 @@ class JobRow(HoverFrame):
         col = QVBoxLayout()
         col.setSpacing(5)
         name = ElidedLabel(job.name)
-        name.setStyleSheet("font-size: 17px;")
+        name.setStyleSheet("font-size: 15px; font-weight: 500;")
         self.bar = Bar()
         self.status = ElidedLabel()
         self.status.setObjectName("muted")
@@ -2687,7 +2725,7 @@ class FlatLabel(QLabel):
     the text (the frosted panel is translucent, so parts of one line looked bolder than others); outlines give
     every glyph the same weight and gamma, on any background."""
 
-    def __init__(self, text, size=14, color=MUTED):
+    def __init__(self, text, size=13, color=MUTED):
         super().__init__(text)
         self._color = QColor(color)
         font = self.font()
@@ -2854,7 +2892,7 @@ class PillLink(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         f = QFont(self.font())
-        f.setPixelSize(14)
+        f.setPixelSize(13)
         f.setStyleStrategy(QFont.NoSubpixelAntialias)
         self.setFont(f)
         self.setFixedSize(QFontMetrics(f).horizontalAdvance(text) + 28, self.H)
@@ -3046,12 +3084,12 @@ class ResultPopup(Panel):
         col.addStretch()
         self.title = TintLabel("", TEXT)
         tf = QFont(self.title.font())
-        tf.setPixelSize(14)
-        tf.setWeight(QFont.Bold)
+        tf.setPixelSize(15)
+        tf.setWeight(QFont.Medium)
         self.title.setFont(tf)
         self.sub = TintLabel("", MUTED)
         sf = QFont(self.sub.font())
-        sf.setPixelSize(14)
+        sf.setPixelSize(13)
         self.sub.setFont(sf)
         col.addWidget(self.title)
         col.addWidget(self.sub)
@@ -3443,7 +3481,7 @@ class SearchDock(QWidget):
         edit.setFrame(False)
         reserved = 54
         edit.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0 %dpx 0 22px; "
-                           "font-size: 18px; selection-background-color: #444444; }" % reserved)
+                           "font-size: 15px; selection-background-color: #444444; }" % reserved)
         self.clear_btn = ClearButton(self)
         self.clear_btn.clicked.connect(self.clear_search)
         self.clear_btn.setVisible(bool(edit.text()))
@@ -3877,6 +3915,44 @@ class ZoomEffect(QGraphicsEffect):
         painter.restore()
 
 
+class FadeCover(QWidget):
+    """Fades a page in without touching its pixels: the window colour covers the page and fades away. (An opacity
+    effect on the page would render all its text off-screen and re-render it when removed, which shows as a swap.)"""
+
+    def __init__(self, parent, color, ms=150):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.color, self.a = QColor(color), 0.0
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(ms)
+        self.anim.setStartValue(1.0)
+        self.anim.setEndValue(0.0)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self._step)
+        self.hide()
+
+    def _step(self, v):
+        self.a = float(v)
+        self.update()
+
+    def start(self):
+        self.anim.stop()
+        self.setGeometry(self.parentWidget().rect())
+        self.a = 1.0
+        self.raise_()
+        self.show()
+        self.anim.start()
+
+    def stop(self):
+        self.anim.stop()
+        self.hide()
+
+    def paintEvent(self, _):
+        c = QColor(self.color)
+        c.setAlphaF(max(0.0, min(1.0, self.a)))
+        QPainter(self).fillRect(self.rect(), c)
+
+
 class FadeOverlay(QWidget):
     """Holds a snapshot of what was on screen and fades it out over the live content underneath: a cross-fade
     that costs one pixmap draw per frame, however many rows the page has."""
@@ -4201,14 +4277,16 @@ class FluentCombo(QComboBox):
             self.set_zoom_effects(False)  # fully open: draw the list directly, crisp like all other text
 
     def set_zoom_effects(self, on):
+        # Only the frosted panel zooms. The list stays a normal widget the whole time: text drawn through a graphics
+        # effect is rendered into an off-screen pixmap with different smoothing, so removing the effect at the end
+        # of the animation made the text visibly change weight.
         for widget in (self.view(), self._backdrop):
             widget.setGraphicsEffect(None)
         self._fx = []
         if on:
-            for widget in (self.view(), self._backdrop):
-                fx = ZoomEffect()
-                widget.setGraphicsEffect(fx)
-                self._fx.append(fx)
+            fx = ZoomEffect()
+            self._backdrop.setGraphicsEffect(fx)
+            self._fx.append(fx)
 
     def get_progress(self):
         return self._progress
@@ -4417,7 +4495,7 @@ class TitleBar(QWidget):
         lay.setSpacing(0)
         self.title = QLabel("Kernel")
         self.title.setObjectName("h1")
-        self.title.setStyleSheet("font-size: 19px; background: transparent;")
+        self.title.setStyleSheet("font-size: 22px; background: transparent;")
         lay.addSpacing(14)
         lay.addWidget(self.title)
         lay.addStretch()
@@ -4982,7 +5060,7 @@ class Kernel(QWidget):
         pl.setSpacing(10)
         head = QHBoxLayout()
         h = QLabel("Downloads")
-        h.setStyleSheet("font-size: 20px; font-weight: 500;")
+        h.setStyleSheet("font-size: 22px; font-weight: 500;")
         head.addWidget(h)
         head.addStretch()
         clear = Button("Clear completed")
@@ -5239,28 +5317,17 @@ class Kernel(QWidget):
             self.start_monitor()
         if index == STORAGE and not self.storage_scanned:
             self.refresh_drives(False)  # first visit only (uses saved results if fresh); Rescan forces it
-        page = self.stack.currentWidget()
-        fx = QGraphicsOpacityEffect(page)
-        fx.setOpacity(0.0)
-        page.setGraphicsEffect(fx)
-        fade = QPropertyAnimation(fx, b"opacity")
-        fade.setDuration(150)
-        fade.setStartValue(0.0)
-        fade.setEndValue(1.0)
-        group = QParallelAnimationGroup(self)
-        group.addAnimation(fade)
-        group.finished.connect(self.finish_anim)
-        self.anim, self.anim_page = group, page
-        group.start()
+        if not hasattr(self, "page_cover"):
+            self.page_cover = FadeCover(self.stack, BG)
+            self.page_cover.anim.finished.connect(self.finish_anim)
+        self.page_cover.start()
+        self.anim, self.anim_page = self.page_cover.anim, self.stack.currentWidget()
 
     def finish_anim(self):
         if self.anim is None:
             return
-        group, page = self.anim, self.anim_page
         self.anim = None
-        group.stop()
-        if isValid(page):
-            page.setGraphicsEffect(None)
+        self.page_cover.stop()
         QTimer.singleShot(0, self.refresh_pill_backdrop)
 
     # ---- icons ----
@@ -6778,6 +6845,18 @@ class Kernel(QWidget):
         accent.right.addWidget(self.accent_swatches)
         page.add(accent)
         self.sidebar.set_accent(self.cfg.accent)
+        scale = Row("Interface scale", "Make everything in Kernel larger or smaller")
+        self.scale_restart = Button("Restart to apply")
+        self.scale_restart.clicked.connect(self.restart_app)
+        self.scale_restart.setVisible(abs(self.cfg.ui_scale - UI_SCALE) > 0.001)
+        scale.right.addWidget(self.scale_restart)
+        self.scale_combo = FluentCombo()
+        for value, label in UI_SCALES:
+            self.scale_combo.addItem(label, value)
+        self.scale_combo.setCurrentIndex(max(0, min(range(len(UI_SCALES)), key=lambda i: abs(UI_SCALES[i][0] - self.cfg.ui_scale))))
+        self.scale_combo.currentIndexChanged.connect(lambda: self.set_ui_scale())
+        scale.right.addWidget(self.scale_combo)
+        page.add(scale)
         page.section("Downloads")
         self.dl_row = Row("Download location", self.cfg.download_dir)
         for text, fn in (("Change", self.pick_dir), ("Open", self.open_dir)):
@@ -7104,6 +7183,16 @@ class Kernel(QWidget):
         if hasattr(self, "titlebar"):
             self.titlebar.set_caption_style(self.cfg.caption_style)
 
+    def set_ui_scale(self):
+        self.cfg.ui_scale = float(self.scale_combo.currentData())
+        self.cfg.save()
+        self.scale_restart.setVisible(abs(self.cfg.ui_scale - UI_SCALE) > 0.001)
+
+    def restart_app(self):
+        self.cfg.save()
+        relaunch_as_admin()  # a new copy starts with the saved scale; this one closes
+        QApplication.instance().quit()
+
     def set_smooth(self, on):
         SmoothScroller.on = on
         self.cfg.smooth_scroll = on
@@ -7383,6 +7472,9 @@ if __name__ == "__main__":
         sys.exit()
     # own AppUserModelID so the taskbar shows kernel's icon instead of python's
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("kernel.app")
+    UI_SCALE = Config().ui_scale
+    if abs(UI_SCALE - 1.0) > 0.001:
+        os.environ["QT_SCALE_FACTOR"] = f"{UI_SCALE:g}"
     app = QApplication(sys.argv)
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     app.setWindowIcon(QIcon(os.path.join(base, "icon.ico")))
@@ -7403,7 +7495,8 @@ if __name__ == "__main__":
         elif loaded:
             family = loaded[-1]
     QSS = QSS.replace("'Segoe UI Variable Text'", f"'{family}', 'Segoe UI Variable Text'")
-    base_font = QFont(family, 11)
+    base_font = QFont(family)
+    base_font.setPixelSize(15)
     base_font.setStyleStrategy(QFont.PreferAntialias | QFont.NoSubpixelAntialias)
     base_font.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(base_font)
