@@ -3403,7 +3403,6 @@ class ResultPopup(Panel):
 class SearchDock(QWidget):
     """Search field pinned over the bottom of a scrolling page, frosted over whatever scrolls behind it."""
     H, GAP = 60, 37
-    INSET = 8  # gap between the dock's edge and the embedded switch (all four sides)
     MAX_GROW = 28  # px of extra width when focused
     GROW_H = 0.05  # extra height at full scale (fraction)
     HOVER_SCALE = 0.65  # how much of the full grow a hover reaches
@@ -3415,7 +3414,7 @@ class SearchDock(QWidget):
         super().__init__(page.parentWidget())
         self.page = page
         self.edit = edit
-        self.extra = extra  # optional control pinned inside the right end of the dock (the Item Type / A-Z switch)
+        self.extra = extra  # optional control at the right end of the bar, behind a divider (the Item Type / A-Z switch)
         if extra is not None:
             extra.setParent(self)
             extra.show()
@@ -3437,13 +3436,14 @@ class SearchDock(QWidget):
         self.hover_timer.timeout.connect(self.hover_step)
         edit.setParent(self)
         edit.setFrame(False)
-        reserved = 54 if extra is None else self.INSET + extra.width() + 8 + ClearButton.SIZE + 10  # text never runs under the switch
+        reserved = 54
         edit.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0 %dpx 0 22px; "
                            "font-size: 18px; selection-background-color: #444444; }" % reserved)
         self.clear_btn = ClearButton(self)
         self.clear_btn.clicked.connect(self.clear_search)
         self.clear_btn.setVisible(bool(edit.text()))
         edit.textChanged.connect(lambda text: self.clear_btn.setVisible(bool(text)))
+        self.hold_until = 0.0
         self.tick = QTimer(self)
         self.tick.setInterval(250)
         self.tick.timeout.connect(self.refresh)
@@ -3595,15 +3595,20 @@ class SearchDock(QWidget):
         height = int(round(self._base_rect.height() * (1.0 + self.GROW_H * amount) / 2.0)) * 2  # pixel: no 1px jitter
         center = self._base_rect.center()
         self.setGeometry(QRect(center.x() - width // 2, center.y() - height // 2, width, height))
-        self.edit.setGeometry(self.rect())
-        clear_x = self.width() - self.clear_btn.width() - 14
-        if self.extra is not None:  # switch at the right edge, concentric with the dock's rounded corner; clear button beside it
-            self.extra.setFixedHeight(self.height() - 2 * self.INSET)  # always the bar's height, however far it has scaled
-            self.extra.move(self.width() - self.INSET - self.extra.width(), self.INSET)
+        search_w = self.width()
+        if self.extra is not None:  # the switch fills the right end of the bar, exactly as tall as the bar
+            search_w = self.width() - self.extra.width()
+            self.extra.setFixedHeight(self.height())
+            self.extra.move(search_w, 0)
             self.extra.raise_()
-            clear_x = self.extra.x() - 8 - self.clear_btn.width()
-        self.clear_btn.move(clear_x, (self.height() - self.clear_btn.height()) // 2)
+        self.edit.setGeometry(QRect(0, 0, search_w, self.height()))
+        self.clear_btn.move(search_w - self.clear_btn.width() - 14, (self.height() - self.clear_btn.height()) // 2)
         self.clear_btn.raise_()
+
+    def hold_backdrop(self, ms):
+        """Pause the (blurring) backdrop capture while something animates under or inside the dock, then refresh once."""
+        self.hold_until = max(self.hold_until, time.monotonic() + ms / 1000.0)
+        QTimer.singleShot(ms + 40, self.capture_backdrop)
 
     def refresh(self):
         if WindowState.moving:
@@ -3612,7 +3617,7 @@ class SearchDock(QWidget):
             self.capture_backdrop()
 
     def capture_backdrop(self):
-        if not self.isVisible() or self.width() <= 0:
+        if not self.isVisible() or self.width() <= 0 or time.monotonic() < self.hold_until:
             return
         m = 48
         g = self._base_rect
@@ -3671,6 +3676,10 @@ class SearchDock(QWidget):
             p.drawText(QPointF(x, baseline), self.ph_text)
         p.setPen(QPen(QColor(255, 255, 255, 32), 1))
         p.drawPath(path)
+        if self.extra is not None:  # thin divider between the search field and the switch
+            x = self.width() - self.extra.width() + 0.5
+            p.setPen(QPen(QColor(255, 255, 255, 30), 1))
+            p.drawLine(QPointF(x, 16), QPointF(x, self.height() - 16))
 
 
 def blurred(pm, radius=18):
@@ -3902,8 +3911,11 @@ class SegmentedFilter(QWidget):
     activated = Signal(int)
     PAD, RADIUS = 4, 11
 
-    def __init__(self, options, height=40, text_pad=36, min_seg=ROW_ACTION_BUTTON_WIDTH, radius=None):
+    def __init__(self, options, height=40, text_pad=36, min_seg=ROW_ACTION_BUTTON_WIDTH, radius=None, flat=False):
         super().__init__()
+        self.flat = flat  # flat: no track of its own, the surface behind it (the dock's frosted pill) shows through
+        if flat:
+            self.PAD = 10  # inside the 60px bar the segments keep a normal 40px height
         if radius is not None:
             self.RADIUS = radius  # instance value shadows the class default
         self.options = options  # [(label, data), ...]
@@ -3979,22 +3991,23 @@ class SegmentedFilter(QWidget):
             return
         self.index = i
         self.anim.stop()
+        self.activated.emit(i)  # first: whatever the listener does happens before the glide starts, never during it
         self.anim.setStartValue(self._pos)
         self.anim.setEndValue(float(i))
         self.anim.start()
-        self.activated.emit(i)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         r = QRectF(self.rect())
-        track = QPainterPath()
-        track.addRoundedRect(r, self.RADIUS, self.RADIUS)
-        p.fillPath(track, QColor(17, 17, 17))
-        edge = QPainterPath()
-        edge.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
-        p.setPen(QPen(QColor(255, 255, 255, 14), 1))
-        p.drawPath(edge)
+        if not self.flat:
+            track = QPainterPath()
+            track.addRoundedRect(r, self.RADIUS, self.RADIUS)
+            p.fillPath(track, QColor(17, 17, 17))
+            edge = QPainterPath()
+            edge.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
+            p.setPen(QPen(QColor(255, 255, 255, 14), 1))
+            p.drawPath(edge)
         inset = self.PAD
         thumb = QRectF(inset + self._pos * self.seg_w, inset, self.seg_w, self.height() - inset * 2)
         rad = self.RADIUS - inset + 2
@@ -6126,12 +6139,9 @@ class Kernel(QWidget):
         page = Page("Applications")
         page.col.setContentsMargins(0, 34 + (TITLEBAR_H - 16 if CUSTOM_TITLEBAR else 0), 0, 120)
         page.col.addSpacing(16)
-        self.order_filter = SegmentedFilter([("Item Type", "type"), ("A-Z", "az")], SearchDock.H - 2 * SearchDock.INSET, radius=14)
+        self.order_filter = SegmentedFilter([("Item Type", "type"), ("A-Z", "az")], SearchDock.H, radius=18, flat=True)
         self.apps_page = page
         self.order_pending = "type"
-        self.order_timer = QTimer(self)  # presses within a few ms collapse into one switch
-        self.order_timer.setSingleShot(True)
-        self.order_timer.timeout.connect(self.switch_apps_order)
         self.order_filter.activated.connect(lambda i: self.select_apps_order(self.order_filter.options[i][1]))
         self.search_box = QLineEdit()
         self.search_box.setObjectName("search")
@@ -6197,11 +6207,13 @@ class Kernel(QWidget):
         page.col.addWidget(self.no_match)
         page.col.addStretch()
         host = ApplicationsHost(page, self.search_box, self.order_filter)  # the order switch lives inside the search dock
+        self.apps_host = host
         return host
 
     def select_apps_order(self, mode):
         self.order_pending = mode
-        self.order_timer.start(30)  # after the switch has drawn its first frame
+        self.apps_host.dock.hold_backdrop(480)  # no blur capture during the glide and fade
+        self.switch_apps_order()
 
     def switch_apps_order(self):
         """Snapshot what is on screen (a running fade included, so quick switches blend from where they are),
