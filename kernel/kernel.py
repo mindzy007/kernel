@@ -1089,7 +1089,7 @@ class SpecRow(HoverFrame):
 
 # Fixed gap between a row's text and its buttons; the text column takes whatever width is left,
 # so the gap stays the same at every window size.
-ROW_TEXT_GAP = 48
+ROW_TEXT_GAP = 84
 
 
 class NoToolTips(QObject):
@@ -1122,7 +1122,13 @@ class PillLabel(QWidget):
         p.setPen(QPen(QColor(*self.rgb, 80), 1))
         p.drawRoundedRect(r, rad, rad)
         p.setPen(QColor(*self.text_rgb))
-        p.drawText(self.rect(), Qt.AlignCenter, self.text)
+        fm = QFontMetricsF(self.font())
+        # centre on the ink of this exact text (ascenders to baseline, plus any descenders), not on the line box
+        # or on cap height, so the badge looks centred whatever the text holds
+        ink = fm.tightBoundingRect(self.text)
+        x = (self.width() - fm.horizontalAdvance(self.text)) / 2
+        baseline = self.height() / 2 - (ink.top() + ink.bottom()) / 2
+        p.drawText(QPointF(x, baseline), self.text)
 
 
 class PathChip(QWidget):
@@ -3295,15 +3301,10 @@ class ResultPopup(Panel):
             self.reveal(title, sub, ok)
 
     def repop(self, title, sub, ok):
-        """A new event while a badge is up: swap in the new text and give it a quick pop, with no leaving first."""
-        self.bar.stop()
-        if getattr(self, "glide", None) is not None:
-            self.glide.stop()
-        self.title.set_progress(1.0)
-        self.sub.set_progress(1.0)
-        self.setFixedWidth(self.fill(title, sub, ok))
-        self.snap()
-        self.animate(0.88, 1.0, 0.3, 1.0, False, 300, QEasingCurve.OutQuint)
+        """A new event while a badge is up: the badge turns into it in place, the way a working badge turns into its
+        result. The text cross-fades, the icon changes and the width glides, instead of the text swapping, the width
+        jumping and the whole badge popping again."""
+        self.morph(title, sub, ok)
 
     def fill(self, title, sub, ok, animate=False):
         """Put new text and icon in (with a transition if animate) and return the width the badge needs."""
