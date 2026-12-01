@@ -1864,7 +1864,7 @@ class DrivePanel(QWidget):
         w = QWidget()
         h = QHBoxLayout(w)
         h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(14)
+        h.setSpacing(12)
         nm = ElidedLabel(name)
         nm.setStyleSheet("font-size: 15px;")
         bar = Bar()
@@ -1873,15 +1873,21 @@ class DrivePanel(QWidget):
         bar.set_value(0.0)
         bar.set_segments([(max(frac, 0.03), color)])
         sz = QLabel(apps.human(size))
-        sz.setStyleSheet("font-size: 15px;")
+        sz.setStyleSheet("font-size: 15px; font-weight: 500;")
         sz.setFixedWidth(96)
         sz.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        pc = QLabel(self._pct(size))  # same two right-hand columns as the breakdown lines, so they line up
+        pc.setObjectName("muted")
+        pc.setStyleSheet("font-weight: 500;")
+        pc.setFixedWidth(46)
+        pc.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         h.addWidget(nm, 1)
         h.addWidget(bar)
         h.addWidget(sz)
+        h.addWidget(pc)
         return w
 
-    def set_data(self, total, free, categories, folders, installed, scanning=False, name=""):
+    def set_data(self, total, free, categories, folders, scanning=False, name=""):
         used = max(0, total - free)
         self.total = total
         cap = drive_capacity(total)
@@ -1893,7 +1899,7 @@ class DrivePanel(QWidget):
         if categories:
             slices = [(n, s, CATEGORY_COLORS[n]) for n, s in categories]
         else:
-            slices = [("Used", used, "#cfcfcf")]
+            slices = [("Used", used, CATEGORY_COLORS["Other"])]
         self.pie.set_slices(slices + [("Free", free, FREE_COLOR)])
         _clear_layout(self.right)
         self.lines = []
@@ -1902,9 +1908,6 @@ class DrivePanel(QWidget):
         stats.setSpacing(34)
         stats.addLayout(self._stat("Used", apps.human(used), f"{pct}% of drive"))
         stats.addLayout(self._stat("Free", apps.human(free), f"{100 - pct}% available"))
-        if installed:
-            stats.addLayout(self._stat("Apps & games", apps.human(sum(a["size"] for a in installed)),
-                                       f"{len(installed)} installed"))
         stats.addStretch()
         self.right.addLayout(stats)
         if categories:
@@ -1920,7 +1923,7 @@ class DrivePanel(QWidget):
         folders = [f for f in folders if f[1] > 0][:5]
         if folders:
             self.right.addSpacing(2)
-            self.right.addWidget(self._heading("Biggest folders"))
+            self.right.addWidget(self._heading("Largest folders"))
             col = QVBoxLayout()
             col.setSpacing(9)
             top = folders[0][1] or 1
@@ -6064,6 +6067,23 @@ class Kernel(QWidget):
             self.models_ready.emit(storage.drive_models())  # the disk's own model name, a moment later
         threading.Thread(target=work, daemon=True).start()
 
+    def drive_name(self, root):
+        """The disk's own name as Windows reports it (read at run time), or a plain description if it won't say."""
+        return self.drive_models.get(root) or storage.drive_kind(root)
+
+    def update_drive_row(self, root):
+        """Refresh the text on a drive's row: disk name, usage line (with scan status) and percentage used."""
+        info = self.drive_rows.get(root)
+        if not info:
+            return
+        total, free = info["total"], info["free"]
+        used = max(0, total - free)
+        info["row"].sub.setText(self.drive_name(root))
+        text = f"{apps.human(used)} used · {apps.human(free)} free of {apps.human(total)}"
+        note = {"scanning": "Scanning…", "skipped": "Not scanned", "failed": "Scan failed"}.get(info["state"])
+        info["usage"].setText(f"{text} · {note}" if note else text)
+        info["pct"].setText(f"{round(used / total * 100) if total else 0}%")
+
     def show_drives(self, items):
         roots = [i[0] for i in items]
         if roots != list(self.drive_rows):
@@ -6075,40 +6095,40 @@ class Kernel(QWidget):
             self.storage_apps = {}
             self.update_drive_filter(items)
             for root, label, free, total in items:
-                row = DriveRow(f"{label} ({root[:2]})", "")
-                row.text_col.setSpacing(7)
-                spaced = row.sub.font()
-                spaced.setLetterSpacing(QFont.AbsoluteSpacing, 0.3)
-                row.sub.setFont(spaced)
-                legend = QLabel("")
-                legend.setTextFormat(Qt.RichText)
-                legend.setWordWrap(True)
-                legend.setStyleSheet("font-size: 13px;")
-                legend.setFont(spaced)
-                row.text_col.addWidget(legend)
+                # title: the volume label and letter; second line: the disk's name; third line: usage
+                row = DriveRow(f"{label} ({root[:2]})", self.drive_name(root))
+                row.text_col.setSpacing(4)
+                row.sub.setTextFormat(Qt.PlainText)
+                row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
+                usage = QLabel("")
+                usage.setObjectName("muted")
+                row.text_col.addWidget(usage)
                 bar = Bar()
-                bar.setFixedHeight(16)
-                bar.setMinimumWidth(300)
+                bar.setFixedHeight(10)
+                bar.setFixedWidth(240)
                 row.right.addWidget(bar)
+                pct = QLabel("")
+                pct.setStyleSheet("font-size: 15px; font-weight: 500;")
+                pct.setFixedWidth(44)
+                pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                row.right.addWidget(pct)
                 item = DriveItem(row)
                 self.drive_box.addWidget(item)
-                self.drive_rows[root] = {"row": row, "item": item, "bar": bar, "legend": legend, "legend_html": "",
-                                         "total": total, "free": free}
+                self.drive_rows[root] = {"row": row, "item": item, "bar": bar, "usage": usage, "pct": pct,
+                                         "total": total, "free": free, "state": ""}
         cached = None if self.scan_force else storage.load_cache(
             os.path.join(self.cfg.dir, "storage_cache.json"), roots)
         for root, label, free, total in items:
             info = self.drive_rows[root]
             info.update(total=total, free=free)
-            self.refresh_panel(root)
-            info["row"].sub.setText(f"{apps.human(total - free)} used · {apps.human(free)} free of {apps.human(total)}")
-            info["row"].sub.show()
-            if cached:
-                continue
-            info["item"].set_locked(True)  # scanning: nothing to open yet
-            if not info["legend_html"]:
+            if not info["bar"].segments:
                 info["bar"].set_value(total_fraction(total, free))
-                info["legend"].setText('<span style="color:#8a8a8a">Scanning...</span>')
-            info["bar"].set_scanning(True)
+            if not cached:
+                info["state"] = "scanning"
+                info["item"].set_locked(True)  # scanning: nothing to open yet
+                info["bar"].set_scanning(True)
+            self.update_drive_row(root)
+            self.refresh_panel(root)
         if cached:  # fresh saved results: no scan at all
             for root in roots:
                 self.apply_usage(root, cached[root])
@@ -6149,21 +6169,19 @@ class Kernel(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def show_drive_breakdown(self, root, categories):
+        """Colour the drive's usage bar by category (one plain 'used' fill when there is no breakdown)."""
         info = self.drive_rows.get(root)
         if not info:
             return
         info["bar"].set_scanning(False)
         total = info["total"] or 1
-        if not categories:
-            info["legend"].setText("")
-            return
         info["bar"].track_color = FREE_COLOR
-        info["bar"].set_segments([(size / total, CATEGORY_COLORS[name]) for name, size in categories])
-        parts = [f'<span style="color:{CATEGORY_COLORS[name]}">●</span>&nbsp;{name}&nbsp;{apps.human(size)}'
-                 for name, size in categories]
-        parts.append(f'<span style="color:{FREE_COLOR}">●</span>&nbsp;Free&nbsp;{apps.human(info["free"])}')
-        info["legend_html"] = "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;".join(parts)
-        info["legend"].setText(info["legend_html"])
+        if categories:
+            segments = [(size / total, CATEGORY_COLORS[name]) for name, size in categories]
+        else:
+            segments = [(max(0, info["total"] - info["free"]) / total, CATEGORY_COLORS["Other"])]
+        info["bar"].set_segments(segments)
+
     def kernel_record(self, app):
         """(pkg id, record) when this installed app is one Kernel installed, else None."""
         shown = apps.norm(app["name"])
@@ -6223,6 +6241,7 @@ class Kernel(QWidget):
     def apply_models(self, models):
         self.drive_models = models
         for root in self.drive_rows:
+            self.update_drive_row(root)
             self.refresh_panel(root)
 
     def refresh_panel(self, root):
@@ -6231,22 +6250,21 @@ class Kernel(QWidget):
             return
         res = self.drive_results.get(root)
         info["item"].set_data(info["total"], info["free"],
-                                    res.get("categories", []) if res else [],
-                                    res.get("root", []) if res else [],
-                                    res.get("apps", []) if res else [],
-                                    scanning=res is None, name=self.drive_models.get(root) or info["row"].title)
+                              res.get("categories", []) if res else [],
+                              res.get("root", []) if res else [],
+                              scanning=res is None, name=self.drive_name(root))
         QTimer.singleShot(0, info["item"].sync)
 
     def apply_usage(self, root, res):
         self.drive_results[root] = res
-        if root in self.drive_rows:
-            self.drive_rows[root]["item"].set_locked(False)
+        info = self.drive_rows.get(root)
+        if info:
+            info["item"].set_locked(False)
+            info["state"] = "skipped" if res.get("skipped") else ("failed" if res.get("failed") else "done")
+            self.update_drive_row(root)
         self.show_drive_breakdown(root, res.get("categories", []))
         self.storage_apps[root] = res.get("apps", [])
         self.refresh_panel(root)
-        if res.get("skipped") and root in self.drive_rows:
-            self.drive_rows[root]["legend"].setText(
-                '<span style="color:#8a8a8a">Removable drive, not scanned</span>')
 
     def show_usage(self, root, res):
         self.apply_usage(root, res)

@@ -57,16 +57,24 @@ def drives():
 MODEL_SCRIPT = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 $names = @{}
-Get-Disk | ForEach-Object { $names[[int]$_.Number] = (($_.FriendlyName -replace '\s+', ' ')).Trim() }
+$bus = @{}
+Get-Disk | ForEach-Object { $n = [int]$_.Number; $names[$n] = (($_.FriendlyName -replace '\s+', ' ')).Trim(); $bus[$n] = [string]$_.BusType }
 @(Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object {
-  [pscustomobject]@{ letter = [string]$_.DriveLetter; model = $names[[int]$_.DiskNumber] }
+  [pscustomobject]@{ letter = [string]$_.DriveLetter; model = $names[[int]$_.DiskNumber]; bus = $bus[[int]$_.DiskNumber] }
 }) | ConvertTo-Json -Compress
 """
 
 
+def _disk_name(model, bus):
+    """The model name Windows reports, led by how it is connected when that is worth saying
+    (e.g. 'NVMe <vendor> <model> <size>' or 'USB <vendor> <model>')."""
+    tag = {"NVMe": "NVMe", "USB": "USB"}.get((bus or "").strip(), "")
+    return f"{tag} {model}" if tag and tag.lower() not in model.lower() else model
+
+
 def drive_models():
-    """{'C:\\': 'Samsung SSD 980 PRO 1TB', ...}: the model name Windows reports for the physical disk
-    behind each drive letter. Empty if it can't be read."""
+    """{'C:\\': '<disk name>', ...}: the name Windows reports for the physical disk behind each
+    drive letter, read at run time from this machine. Empty if it can't be read."""
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", MODEL_SCRIPT],
                            capture_output=True, text=True, creationflags=NOWIN | BELOW_NORMAL, timeout=30)
@@ -75,7 +83,13 @@ def drive_models():
         return {}
     if isinstance(data, dict):
         data = [data]
-    return {f"{d['letter'].upper()}:\\": d["model"] for d in data if d.get("letter") and d.get("model")}
+    return {f"{d['letter'].upper()}:\\": _disk_name(d["model"], d.get("bus")) for d in data
+            if d.get("letter") and d.get("model")}
+
+
+def drive_kind(root):
+    """Plain description used when Windows gives no model name for a drive."""
+    return "Removable drive" if is_removable(root) else "Local drive"
 
 
 def lower_priority():
