@@ -15,7 +15,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from PySide6.QtCore import (
-    Property, QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPointF, QVariantAnimation,
+    Property, QAbstractAnimation, QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPointF, QVariantAnimation,
     QPropertyAnimation, QRect, QRectF, Qt, QTimer, QUrl, Signal, QSize, QSizeF,
 )
 from PySide6.QtGui import (
@@ -1089,7 +1089,7 @@ class SpecRow(HoverFrame):
 
 # Fixed gap between a row's text and its buttons; the text column takes whatever width is left,
 # so the gap stays the same at every window size.
-ROW_TEXT_GAP = 84
+ROW_TEXT_GAP = 150
 
 
 class NoToolTips(QObject):
@@ -1608,6 +1608,9 @@ class TintLabel(QLabel):
         self.update()
 
     def fade_to(self, text):
+        if text == self.text():  # nothing changes: no fade out and in, which only looked like a flicker
+            self.x = 1.0
+            return
         self.old = self.text()
         self.x = 0.0
         self.setText(text)
@@ -3045,6 +3048,11 @@ class BadgeZoom(QGraphicsEffect):
         self.k, self.o = k, o
         self.update()
 
+    def boundingRectFor(self, rect):
+        # the effect may only paint inside this rect: without the extra room a badge scaled above 1.0 had its
+        # edges cut off at the widget's own bounds
+        return rect.adjusted(-24, -24, 24, 24)
+
     def draw(self, painter):
         offset = QPoint()
         pm = self.sourcePixmap(Qt.DeviceCoordinates, offset, QGraphicsEffect.NoPad)
@@ -3303,8 +3311,54 @@ class ResultPopup(Panel):
     def repop(self, title, sub, ok):
         """A new event while a badge is up: the badge turns into it in place, the way a working badge turns into its
         result. The text cross-fades, the icon changes and the width glides, instead of the text swapping, the width
-        jumping and the whole badge popping again."""
+        jumping and the whole badge popping again. Each repeat also gives the badge a small bump, so clicking
+        again (even for the same text) visibly registers."""
+        gliding = getattr(self, "glide", None) is not None and self.glide.state() == QAbstractAnimation.Running
+        if (ok == self.ok and self.progress is None and self.title.toolTip() == title
+                and self.sub.toolTip() == sub):
+            # the very same message again: no page re-capture, no transition. Just the bump and a fresh
+            # countdown, so the click answers at once.
+            self.bump()
+            if not gliding and self.zoom is None:
+                self.rest()
+            return
         self.morph(title, sub, ok)
+        self.bump()
+
+    def bump(self):
+        """A quick, slight swell and settle of the badge: feedback that another click landed. Skipped while the
+        badge is zooming in or out, where it would fight that animation."""
+        if getattr(self, "pulse", None) is not None:
+            self.pulse.stop()
+        if self.zoom is not None or self.out:
+            return
+        fx = BadgeZoom(self, 1.0, 1.0)
+        self.setGraphicsEffect(fx)
+        self.pulse = QVariantAnimation(self)
+        self.pulse.setStartValue(0.0)
+        self.pulse.setEndValue(1.0)
+        self.pulse.setDuration(420)
+        self.pulse.setEasingCurve(QEasingCurve.Linear)
+
+        def step(v):
+            # quick rise (the first 22% of the time) so the click is answered at once, then a long soft settle;
+            # both halves ease with zero speed at the peak, so there is no corner in the motion
+            v = float(v)
+            if v < 0.22:
+                u = v / 0.22
+                h = 1 - (1 - u) ** 3
+            else:
+                u = (v - 0.22) / 0.78
+                h = 1 - u * u * (3 - 2 * u)
+            fx.set_state(1.0 + 0.035 * h, 1.0)
+
+        def finished():
+            self.pulse = None
+            if self.zoom is None and not self.out:
+                self.setGraphicsEffect(None)
+        self.pulse.valueChanged.connect(step)
+        self.pulse.finished.connect(finished)
+        self.pulse.start()
 
     def fill(self, title, sub, ok, animate=False):
         """Put new text and icon in (with a transition if animate) and return the width the badge needs."""
@@ -3356,9 +3410,11 @@ class ResultPopup(Panel):
             v = float(v)
             self.title.set_progress(v)
             self.sub.set_progress(v)
-            self.setFixedWidth(int(round(w0 + (w1 - w0) * curve.valueForProgress(min(1.0, v * 1.4)))))
-            self.home()
-            self.fit_glass()
+            w = int(round(w0 + (w1 - w0) * curve.valueForProgress(min(1.0, v * 1.4))))
+            if w != self.width():  # rebuilding the glass is the costly part: only when the width really moved
+                self.setFixedWidth(w)
+                self.home()
+                self.fit_glass()
             self.update()
 
         def finished():
@@ -3382,6 +3438,9 @@ class ResultPopup(Panel):
     def animate(self, k0, k1, o0, o1, hide, ms, ease, then=None):
         if self.zoom:
             self.zoom.stop()
+        if getattr(self, "pulse", None) is not None:  # a bump in progress hands over to the zoom
+            self.pulse.stop()
+            self.pulse = None
         self.out = hide
         fx = BadgeZoom(self, k0, o0)
         self.setGraphicsEffect(fx)
