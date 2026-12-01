@@ -216,6 +216,7 @@ class Config:
         self.caption_style = "windows"
         self.accent = ACCENTS[0][1]
         self.ui_scale = 1.0  # applied at the next start: Qt reads the scale factor before any window exists
+        self.kernel_installs = {}  # pkg id -> {"name": catalog name, "display": [Windows DisplayNames it added]}
         self.nvidia_displays = {}
         self.legacy_display = None
         self.win_size = None
@@ -241,6 +242,11 @@ class Config:
             self.cpu_temp_mode = d["cpu_temp_mode"]
         if d.get("caption_style") in ("windows", "mac"):
             self.caption_style = d["caption_style"]
+        if isinstance(d.get("kernel_installs"), dict):
+            for pkg, rec in d["kernel_installs"].items():
+                if (isinstance(pkg, str) and isinstance(rec, dict) and isinstance(rec.get("name"), str)
+                        and isinstance(rec.get("display"), list)):
+                    self.kernel_installs[pkg] = {"name": rec["name"], "display": [x for x in rec["display"] if isinstance(x, str)]}
         if isinstance(d.get("ui_scale"), (int, float)) and not isinstance(d["ui_scale"], bool) and 0.75 <= d["ui_scale"] <= 2.0:
             self.ui_scale = float(d["ui_scale"])
         if isinstance(d.get("accent"), str) and d["accent"].lower() in [c for _, c in ACCENTS]:
@@ -273,6 +279,7 @@ class Config:
                            "cpu_temp_mode": self.cpu_temp_mode,
                            "accent": self.accent,
                            "ui_scale": self.ui_scale,
+                           "kernel_installs": self.kernel_installs,
                            "caption_style": self.caption_style,
                            "nvidia_displays": self.nvidia_displays,
                            "bug_times": self.bug_times,
@@ -4121,12 +4128,37 @@ class SegmentedFilter(QWidget):
             p.drawText(seg, Qt.AlignCenter, text)
 
 
+class ComboSwitcher(QObject):
+    """Qt swallows a click made outside an open dropdown just to close it. This turns a click on another
+    dropdown into "close the open one and open this one", so only one is ever open and one click is enough."""
+
+    def eventFilter(self, obj, e):
+        if e.type() != QEvent.MouseButtonPress:
+            return False
+        current = FluentCombo.open_combo
+        if current is None or not isValid(current):
+            return False
+        target = QApplication.widgetAt(e.globalPosition().toPoint())
+        while target is not None and not isinstance(target, FluentCombo):
+            target = target.parentWidget()
+        if target is None or target is current or not target.isEnabled():
+            return False
+        current.hidePopup()
+        QTimer.singleShot(0, target.showPopup)
+        return True
+
+
 class FluentCombo(QComboBox):
     FADE_IN_MS, FADE_OUT_MS = 420, 260
     ZOOM_FROM = 0.965
+    open_combo = None  # the one dropdown that is open (or fading out) right now
+    _switcher = None
 
     def __init__(self):
         super().__init__()
+        if FluentCombo._switcher is None:
+            FluentCombo._switcher = ComboSwitcher(QApplication.instance())
+            QApplication.instance().installEventFilter(FluentCombo._switcher)
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedWidth(190)
         self._hover = 0.0
@@ -4226,6 +4258,7 @@ class FluentCombo(QComboBox):
 
     def showPopup(self):
         popup = self.view().window()
+        FluentCombo.open_combo = self
         self._closing = False
         self._backdrop.blur = blurred(self.window().grab(), radius=16)
         self._fade.stop()
@@ -4249,6 +4282,8 @@ class FluentCombo(QComboBox):
             self._fade.stop()
             super().hidePopup()
             self.animate_caret(False)
+            if FluentCombo.open_combo is self:
+                FluentCombo.open_combo = None
             return
         self._closing = True
         self.animate_caret(False)
@@ -4273,6 +4308,8 @@ class FluentCombo(QComboBox):
             self._closing = False
             super().hidePopup()
             self.set_zoom_effects(False)
+            if FluentCombo.open_combo is self:
+                FluentCombo.open_combo = None
         elif self._progress >= 1.0:
             self.set_zoom_effects(False)  # fully open: draw the list directly, crisp like all other text
 
@@ -4929,6 +4966,7 @@ class Kernel(QWidget):
     models_ready = Signal(dict)
     storage_ready = Signal(str, dict)
     scan_finished = Signal()
+    uninstall_done = Signal(object, str)  # the button, its new text (from the uninstall worker thread)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
     monitor_finished = Signal(int, str)
@@ -5914,6 +5952,7 @@ class Kernel(QWidget):
         self.models_ready.connect(self.apply_models)
         self.storage_ready.connect(self.show_usage)
         self.scan_finished.connect(lambda: self.rescan_btn.setEnabled(True))
+        self.uninstall_done.connect(self.on_uninstall_done)
         self.drives_ready.connect(self.show_drives)
         return page
 
@@ -6027,6 +6066,14 @@ class Kernel(QWidget):
         parts.append(f'<span style="color:{FREE_COLOR}">●</span>&nbsp;Free&nbsp;{apps.human(info["free"])}')
         info["legend_html"] = "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;".join(parts)
         info["legend"].setText(info["legend_html"])
+    def kernel_record(self, app):
+        """(pkg id, record) when this installed app is one Kernel installed, else None."""
+        shown = apps.norm(app["name"])
+        for pkg, rec in self.cfg.kernel_installs.items():
+            if shown and shown in {apps.norm(d) for d in rec["display"]}:
+                return pkg, rec
+        return None
+
     def uninstall_app(self, app, btn):
         if app["uri"]:
             os.startfile(app["uri"])
@@ -6039,8 +6086,41 @@ class Kernel(QWidget):
                     btn.setText("Uninstall")
             QTimer.singleShot(3000, reset)
             return
-        btn.setText("Uninstall")
-        subprocess.Popen(app["command"], shell=True)
+        owned = self.kernel_record(app)
+        if not owned:  # not installed by Kernel: the app's own uninstaller only, nothing else is touched
+            btn.setText("Uninstall")
+            subprocess.Popen(app["command"], shell=True)
+            return
+        btn.setText("Uninstalling…")
+        btn.setEnabled(False)
+
+        def work():
+            pkg, rec = owned
+            try:
+                subprocess.run(app["command"], shell=True)  # the app's own uninstaller (it may open its window)
+                shown = {apps.norm(d) for d in rec["display"]}
+                deadline = time.time() + 180
+                while time.time() < deadline:  # some uninstallers hand over to a second process: wait for the entry to go
+                    if not any(apps.norm(n) in shown for n in apps.uninstall_names()):
+                        break
+                    time.sleep(1.5)
+                else:
+                    self.uninstall_done.emit(btn, "Uninstall")  # cancelled or still running: leave everything as it is
+                    return
+                self.uninstall_done.emit(btn, "Cleaning up…")
+                apps.purge(pkg, rec["name"], app.get("location") or "")
+                self.cfg.kernel_installs.pop(pkg, None)
+                self.cfg.save()
+                self.uninstall_done.emit(btn, "Removed")
+            except Exception:
+                self.uninstall_done.emit(btn, "Uninstall")
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_uninstall_done(self, btn, text):
+        if not isValid(btn):
+            return
+        btn.setText(text)
+        btn.setEnabled(text == "Uninstall")
 
     def apply_models(self, models):
         self.drive_models = models
@@ -6218,7 +6298,30 @@ class Kernel(QWidget):
         def dl(job):
             return apps.download(pkg_id, self.cfg.download_dir, job)
         return [("Download", "Download", "download", dl),
-                ("Install", "Installed", "install", lambda job: apps.install(pkg_id, job))]
+                ("Install", "Installed", "install", lambda job: self.run_install(pkg_id, job))]
+
+    def run_install(self, pkg_id, job):
+        """Install, and remember exactly what this install added to Windows, so Uninstall can later remove all of it.
+        An app that was already on the PC is never recorded: Kernel only ever fully removes what Kernel installed."""
+        name = next((c[1] for c in apps.CATALOG if c[2] == pkg_id), pkg_id)
+        known = pkg_id in self.cfg.kernel_installs
+        try:
+            before = set(apps.uninstall_names())
+        except Exception:
+            before = set()
+        was_there = apps.is_present(name) and not known
+        ok = apps.install(pkg_id, job)
+        if ok and not was_there:
+            try:
+                added = sorted(set(apps.uninstall_names()) - before)
+            except Exception:
+                added = []
+            record = self.cfg.kernel_installs.get(pkg_id, {"name": name, "display": []})
+            record["display"] = sorted(set(record["display"]) | set(added))
+            if record["display"] or pkg_id in apps.NO_WINGET:  # portable apps have no Windows entry to record
+                self.cfg.kernel_installs[pkg_id] = record
+                self.cfg.save()
+        return ok
 
     def build_apps(self):
         page = Page("Applications")
@@ -6747,7 +6850,7 @@ class Kernel(QWidget):
             self.core_temperature_hint.show()
             while len(self.core_temperature_cards) < len(temperatures):
                 index = len(self.core_temperature_cards)
-                card = MetricCard(f"core {index + 1}")
+                card = MetricCard(f"Core {index + 1}")
                 self.core_temperature_grid.addWidget(card)
                 self.core_temperature_cards.append(card)
             for index, card in enumerate(self.core_temperature_cards):

@@ -278,7 +278,7 @@ def _latest_cleartype_tuner():
     for asset in release.get("assets") or []:
         if re.fullmatch(r"BetterClearTypeTuner.*\.zip", asset.get("name", ""), re.I) and asset.get("browser_download_url"):
             return {"url": asset["browser_download_url"], "version": re.sub(r"^v", "", release.get("tag_name", "")),
-                    "sha": None, "type": "zip", "home": f"https://github.com/{repo}"}
+                    "size": asset.get("size") or 0, "sha": None, "type": "zip", "home": f"https://github.com/{repo}"}
     return {}
 
 
@@ -347,9 +347,26 @@ def _headers(url):
     return {"User-Agent": ua}
 
 
+def _github_size(url):
+    """Size of a GitHub release asset from the releases API, for hosts that hide Content-Length from HEAD/ranged requests."""
+    m = re.match(r"https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/?#]+)", url)
+    if not m:
+        return 0
+    owner, repo, tag, name = (unquote(g) for g in m.groups())
+    data, _ = _get(f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}")
+    try:
+        for asset in json.loads(data.decode("utf-8", "replace")).get("assets") or []:
+            if asset.get("name") == name:
+                return int(asset.get("size") or 0)
+    except (ValueError, AttributeError, TypeError):
+        pass
+    return 0
+
+
 def remote_size(url):
-    """Installer size in bytes without downloading it (HEAD, then a 1-byte ranged GET)."""
-    for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+    """Installer size in bytes without downloading it: HEAD, a 1-byte ranged GET, a plain GET whose body is never
+    read, and finally the GitHub releases API for GitHub downloads."""
+    for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"}), ("GET", {})):
         try:
             req = urllib.request.Request(url, method=method, headers={**_headers(url), **extra})
             with _open(req, timeout=15) as r:
@@ -363,7 +380,7 @@ def remote_size(url):
                     return n
         except Exception:
             continue
-    return 0
+    return _github_size(url)
 
 
 INFO_FILE = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "kernel", "info.json")
@@ -412,8 +429,8 @@ def info(pkg_id, refresh=False):
     data = show(pkg_id) or show(pkg_id)
     version = _clean(data.get("version"))
     url = _clean(data.get("url"))
-    size = remote_size(url) if url else 0
-    if size < 100 * 1024:  # redirect/landing pages, not the real installer
+    size = int(data.get("size") or 0) or (remote_size(url) if url else 0)  # a resolver may already know the size
+    if size < 2048:  # redirect/landing pages, not the real installer (small portable tools are real, so the bar is low)
         size = 0
     if version and url:
         with _info_lock:
@@ -558,6 +575,252 @@ def install_direct(pkg_id, job):
     os.startfile(job.path)
     job.done_msg = "Installer opened"
     return True
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Complete removal. Only ever used for apps that Kernel itself installed (the caller checks), and only ever
+# touches folders / keys whose name matches the app exactly, never a guess: leftovers that cannot be tied to the
+# app are left alone.
+# --------------------------------------------------------------------------------------------------------------
+
+def norm(text):
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def uninstall_names():
+    """Every DisplayName currently listed under the Windows Uninstall keys."""
+    import winreg
+    names = []
+    for hive, path in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+                       (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                       (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall")):
+        try:
+            key = winreg.OpenKey(hive, path)
+        except OSError:
+            continue
+        with key:
+            for i in range(winreg.QueryInfoKey(key)[0]):
+                try:
+                    with winreg.OpenKey(key, winreg.EnumKey(key, i)) as sub:
+                        names.append(str(winreg.QueryValueEx(sub, "DisplayName")[0]))
+                except OSError:
+                    continue
+    return names
+
+
+_DECORATION = re.compile(r"(x64|x86|64bit|32bit|enus|en|\d[\d.]*)*")
+
+
+def name_matches(display_name, catalog_name):
+    """True when a DisplayName is the catalog app itself: the same name, optionally followed by version or
+    architecture decoration ("Mozilla Firefox (x64 en-US)"). A different app that merely starts the same does not match."""
+    a, b = norm(display_name), norm(catalog_name)
+    return len(b) >= 3 and a.startswith(b) and bool(_DECORATION.fullmatch(a[len(b):]))
+
+
+def is_present(catalog_name):
+    try:
+        return any(name_matches(n, catalog_name) for n in uninstall_names())
+    except Exception:
+        return False
+
+
+_ALIASES = {"Microsoft.VisualStudioCode": {"code"}, "Valve.Steam": {"steam"}}
+_KEEP = {"Valve.Steam": ("steamapps",)}  # games inside a launcher's folder are the user's, not the launcher's
+_HOME_DIRS = {"Microsoft.VisualStudioCode": (".vscode",)}
+
+
+def _candidates(pkg_id, name):
+    parts = {norm(name), norm(pkg_id.split(".")[-1])} | _ALIASES.get(pkg_id, set())
+    return {c for c in parts if len(c) >= 3 and not c.isdigit()}
+
+
+def _env(name):
+    return os.environ.get(name) or ""
+
+
+def _is_link(path):
+    try:
+        return os.path.islink(path) or bool(os.lstat(path).st_file_attributes & 0x400)  # symlink or junction
+    except (OSError, AttributeError):
+        return False
+
+
+def _rmtree(path, keep=()):
+    """Delete a folder (never following links). With `keep`, those sub-folders survive and so does their parent."""
+    if not os.path.lexists(path):
+        return False
+    if _is_link(path):
+        try:
+            os.rmdir(path)  # drop the link itself, never what it points to
+        except OSError:
+            pass
+        return True
+    import stat
+
+    def clear(func, target, _err):
+        try:
+            os.chmod(target, stat.S_IWRITE)
+            func(target)
+        except OSError:
+            pass
+    keep = {k.lower() for k in keep}
+    if keep:
+        for entry in os.listdir(path):
+            if entry.lower() not in keep:
+                _rmtree(os.path.join(path, entry))
+        return True
+    try:
+        shutil.rmtree(path, onexc=clear)
+    except TypeError:  # Python before 3.12
+        shutil.rmtree(path, onerror=clear)
+    return True
+
+
+def _protected_roots():
+    home = _env("USERPROFILE")
+    roots = [_env("SystemRoot"), _env("ProgramFiles"), _env("ProgramFiles(x86)"), _env("ProgramW6432"), _env("ProgramData"),
+             home, _env("APPDATA"), _env("LOCALAPPDATA"), os.path.join(_env("LOCALAPPDATA"), "Programs"),
+             os.path.join(home, "AppData"), os.path.join(home, "AppData", "LocalLow"), os.path.join(home, "Desktop"),
+             os.path.join(home, "Documents"), os.path.join(home, "Downloads"), os.path.dirname(home)]
+    return {os.path.normcase(os.path.abspath(r)) for r in roots if r}
+
+
+def _allowed_install_roots():
+    return [r for r in (_env("ProgramFiles"), _env("ProgramFiles(x86)"), _env("ProgramW6432"), _env("LOCALAPPDATA"),
+                        _env("APPDATA"), _env("ProgramData")) if r]
+
+
+def _inside(path, roots):
+    p = os.path.normcase(os.path.abspath(path))
+    return any(p.startswith(os.path.normcase(os.path.abspath(r)).rstrip("\\") + "\\") for r in roots)
+
+
+def purge(pkg_id, name, location="", log=lambda text: None):
+    """Remove an uninstalled app's leftovers: its install folder, its AppData / ProgramData folders, shortcuts,
+    registry keys and startup entries. Returns what was removed."""
+    removed = []
+    cands = _candidates(pkg_id, name)
+    publisher = norm(pkg_id.split(".")[0]) if "." in pkg_id else ""
+    keep = _KEEP.get(pkg_id, ())
+    protected = _protected_roots()
+
+    def drop(path, why):
+        p = os.path.normcase(os.path.abspath(path))
+        if p in protected or len(p) <= 3 or not os.path.lexists(path):
+            return
+        try:
+            _rmtree(path, keep)
+            removed.append(path)
+            log(f"   Removed {path}")
+        except OSError:
+            log(f"   Could not remove {path}")
+
+    # 1) the install folder the app registered for itself
+    if location and os.path.isdir(location) and _inside(location, _allowed_install_roots()):
+        drop(location, "install folder")
+    # 2) AppData / ProgramData folders named exactly like the app (directly, or under its publisher's folder)
+    base = os.path.join(_env("LOCALAPPDATA"), "Programs")
+    for root in (_env("APPDATA"), _env("LOCALAPPDATA"), _env("ProgramData"), base, _env("ProgramFiles"), _env("ProgramFiles(x86)")):
+        if not root or not os.path.isdir(root):
+            continue
+        try:
+            entries = os.listdir(root)
+        except OSError:
+            continue
+        for entry in entries:
+            path = os.path.join(root, entry)
+            if not os.path.isdir(path):
+                continue
+            if norm(entry) in cands:
+                drop(path, "app data")
+            elif publisher and norm(entry) == publisher and cands:
+                try:
+                    for sub in os.listdir(path):
+                        if norm(sub) in cands:
+                            drop(os.path.join(path, sub), "app data")
+                    if not os.listdir(path):  # the publisher's folder goes only when nothing else lives in it
+                        os.rmdir(path)
+                except OSError:
+                    pass
+    for hidden in _HOME_DIRS.get(pkg_id, ()):
+        drop(os.path.join(_env("USERPROFILE"), hidden), "home folder")
+    # 3) shortcuts named after the app
+    shortcut_dirs = [os.path.join(_env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs"),
+                     os.path.join(_env("ProgramData"), "Microsoft", "Windows", "Start Menu", "Programs"),
+                     os.path.join(_env("USERPROFILE"), "Desktop"), os.path.join(_env("PUBLIC"), "Desktop")]
+    for folder in shortcut_dirs:
+        if not folder or not os.path.isdir(folder):
+            continue
+        for entry in os.listdir(folder):
+            stem = entry[:-4] if entry.lower().endswith(".lnk") else entry
+            if norm(stem) in cands:
+                path = os.path.join(folder, entry)
+                try:
+                    if os.path.isdir(path):
+                        drop(path, "shortcut folder")
+                    else:
+                        os.remove(path)
+                        removed.append(path)
+                        log(f"   Removed {path}")
+                except OSError:
+                    pass
+    # 4) registry: keys named exactly like the app, and its startup entry
+    try:
+        import winreg
+        for hive, base_key in ((winreg.HKEY_CURRENT_USER, r"Software"), (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE"),
+                               (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node")):
+            for parent in [base_key] + [base_key + "\\" + p for p in _subkeys(hive, base_key) if norm(p) == publisher and publisher]:
+                for sub in _subkeys(hive, parent):
+                    if norm(sub) in cands and norm(sub) not in ("microsoft", "classes", "policies", "wow6432node"):
+                        if _delete_key(hive, parent + "\\" + sub):
+                            removed.append(f"registry {parent}\\{sub}")
+                            log(f"   Removed registry key {parent}\\{sub}")
+        for hive, run in ((winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run")):
+            try:
+                with winreg.OpenKey(hive, run, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+                    values = [winreg.EnumValue(key, i)[0] for i in range(winreg.QueryInfoKey(key)[1])]
+                    for value in values:
+                        if norm(value) in cands:
+                            winreg.DeleteValue(key, value)
+                            removed.append(f"startup entry {value}")
+                            log(f"   Removed startup entry {value}")
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    # 5) Kernel's own cached installer
+    cache = os.path.join(tempfile.gettempdir(), "kernel-installers")
+    if os.path.isdir(cache):
+        for entry in os.listdir(cache):
+            if any(c in norm(entry) for c in cands):
+                try:
+                    os.remove(os.path.join(cache, entry))
+                except OSError:
+                    pass
+    return removed
+
+
+def _subkeys(hive, path):
+    import winreg
+    try:
+        with winreg.OpenKey(hive, path) as key:
+            return [winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0])]
+    except OSError:
+        return []
+
+
+def _delete_key(hive, path):
+    """Delete a registry key with everything under it."""
+    import winreg
+    for child in _subkeys(hive, path):
+        _delete_key(hive, path + "\\" + child)
+    try:
+        winreg.DeleteKey(hive, path)
+        return True
+    except OSError:
+        return False
 
 
 def vcredists(job):
