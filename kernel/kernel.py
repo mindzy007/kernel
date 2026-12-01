@@ -4129,22 +4129,37 @@ class SegmentedFilter(QWidget):
 
 
 class ComboSwitcher(QObject):
-    """Qt swallows a click made outside an open dropdown just to close it. This turns a click on another
-    dropdown into "close the open one and open this one", so only one is ever open and one click is enough."""
+    """Qt swallows a click made outside an open dropdown just to close it. This turns a click on another dropdown
+    into "close the open one, then open this one". The new dropdown opens only after the mouse button has been
+    released and the old one has closed, so a half-finished click can never close it again."""
 
     def eventFilter(self, obj, e):
-        if e.type() != QEvent.MouseButtonPress:
+        kind = e.type()
+        if kind == QEvent.MouseButtonRelease and FluentCombo.pending is not None and not FluentCombo.released:
+            FluentCombo.released = True  # the release that belongs to the press we took over
+            QTimer.singleShot(0, FluentCombo.advance)
+            return True
+        if kind != QEvent.MouseButtonPress:
             return False
         current = FluentCombo.open_combo
-        if current is None or not isValid(current):
+        switching = FluentCombo.pending is not None
+        if not switching and (current is None or not isValid(current) or not current.view().window().isVisible()):
+            FluentCombo.open_combo = None
             return False
         target = QApplication.widgetAt(e.globalPosition().toPoint())
         while target is not None and not isinstance(target, FluentCombo):
             target = target.parentWidget()
         if target is None or target is current or not target.isEnabled():
-            return False
-        current.hidePopup()
-        QTimer.singleShot(0, target.showPopup)
+            return switching  # a click elsewhere in the middle of a switch is ignored
+        FluentCombo.pending, FluentCombo.released = target, False
+        if not switching:
+            FluentCombo.old_closed = False
+            QTimer.singleShot(1500, FluentCombo.force_advance)  # safety net: a switch can never get stuck half done
+            if current._closing:
+                pass  # already fading out: it reports when it has closed
+            else:
+                current._quick = True
+                current.hidePopup()
         return True
 
 
@@ -4152,7 +4167,22 @@ class FluentCombo(QComboBox):
     FADE_IN_MS, FADE_OUT_MS = 420, 260
     ZOOM_FROM = 0.965
     open_combo = None  # the one dropdown that is open (or fading out) right now
+    pending = None  # a dropdown waiting to open once the open one has closed and the mouse button is up
+    released, old_closed = False, False
     _switcher = None
+
+    @staticmethod
+    def advance():
+        if FluentCombo.pending is not None and FluentCombo.released and FluentCombo.old_closed:
+            nxt, FluentCombo.pending = FluentCombo.pending, None
+            if isValid(nxt):
+                nxt.showPopup()
+
+    @staticmethod
+    def force_advance():
+        if FluentCombo.pending is not None:
+            FluentCombo.released = FluentCombo.old_closed = True
+            FluentCombo.advance()
 
     def __init__(self):
         super().__init__()
@@ -4164,6 +4194,7 @@ class FluentCombo(QComboBox):
         self._hover = 0.0
         self._cursor_pos = QPointF()
         self._closing = False
+        self._quick = False  # closing only to make room for another dropdown: a short fade
         self._progress = 1.0
         self._fx = []
         self.zoom_from_bottom = False
@@ -4284,6 +4315,7 @@ class FluentCombo(QComboBox):
             self.animate_caret(False)
             if FluentCombo.open_combo is self:
                 FluentCombo.open_combo = None
+            self._open_pending()
             return
         self._closing = True
         self.animate_caret(False)
@@ -4291,7 +4323,11 @@ class FluentCombo(QComboBox):
             self.set_zoom_effects(True)
             for fx in self._fx:
                 fx.from_bottom = self.zoom_from_bottom
-        self.fade_popup(0.0, self.FADE_OUT_MS)
+        self.fade_popup(0.0, 90 if self._quick else self.FADE_OUT_MS)
+
+    def _open_pending(self):
+        FluentCombo.old_closed = True  # this dropdown is closed: a waiting one may now open
+        QTimer.singleShot(0, FluentCombo.advance)
 
     def fade_popup(self, target, ms):
         self._fade.stop()
@@ -4308,8 +4344,10 @@ class FluentCombo(QComboBox):
             self._closing = False
             super().hidePopup()
             self.set_zoom_effects(False)
+            self._quick = False
             if FluentCombo.open_combo is self:
                 FluentCombo.open_combo = None
+            self._open_pending()
         elif self._progress >= 1.0:
             self.set_zoom_effects(False)  # fully open: draw the list directly, crisp like all other text
 
