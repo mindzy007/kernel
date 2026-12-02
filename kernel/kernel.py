@@ -54,7 +54,7 @@ BAND = 2  # rows blended per step when composing the progressive blur
 CACHE_MARGIN = 120  # rows of page content blurred above/below the title bar zone, so small scrolls need no re-blur
 ACCENTS = (("White", "#ffffff"), ("Blue", "#5b9cff"), ("Violet", "#a78bfa"), ("Pink", "#ff7ab8"),
            ("Green", "#4fd08a"), ("Amber", "#ffb454"), ("Red", "#ff6b6b"))
-BAR_TRACK_COLOR = "#3a3a3f"  # the grey behind a white size bar (drives and apps)
+BAR_TRACK_COLOR = "#26262a"  # the dark grey behind a white size bar (drives and apps)
 UI_SCALES = ((0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%"))
 UI_SCALE = 1.0  # the scale this run started with (set from the saved choice before the window is created)
 
@@ -185,6 +185,18 @@ def glyph_icon(ch, size=20, on_color=TEXT):
         p.end()
         icon.addPixmap(pm, mode, state)
     return icon
+
+
+def drive_size(n, ref=None):
+    """A drive size in GB, so used and total compare at a glance (773.0 GB, 1863.0 GB). Only a drive of 1000 TB
+    or more steps up, to PB and then EB, so the number stays short. `ref` (the drive's total) picks the unit,
+    so used and total always share one."""
+    ref = n if ref is None else ref
+    unit, power, digits = "GB", 3, 1
+    for name, p in (("PB", 5), ("EB", 6)):
+        if ref >= 1000 * 1024 ** (p - 1):  # 1000 of the unit below
+            unit, power, digits = name, p, 2
+    return f"{n / 1024 ** power:.{digits}f} {unit}"
 
 
 def total_fraction(total, free):
@@ -868,42 +880,6 @@ class Bar(QWidget):
             g.setColorAt(1.0, QColor(255, 255, 255, 0))
             p.setBrush(QBrush(g))
             p.drawRect(QRectF(0, 0, w, h))
-
-class LabeledBar(Bar):
-    """A thick Bar with its text inside: dark text where the white fill is under it, light text where the
-    grey track is, so the label stays readable across the edge of the fill."""
-    PAD = 14
-
-    def __init__(self):
-        super().__init__()
-        self.label = ""
-        f = QFont(self.font())
-        f.setPixelSize(13)
-        f.setWeight(QFont.Medium)
-        self.setFont(f)
-
-    def setText(self, text):
-        self.label = text
-        self.update()
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        if not self.label:
-            return
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        p.setFont(self.font())
-        w, h = self.width(), self.height()
-        fill = w * max(0.0, min(self.value, 1.0))
-        box = QRectF(self.PAD, 0, w - self.PAD * 2, h)
-        flags = Qt.AlignVCenter | Qt.AlignLeft
-        p.setClipRect(QRectF(fill, 0, w - fill, h))
-        p.setPen(QColor(235, 235, 240))
-        p.drawText(box, flags, self.label)
-        p.setClipRect(QRectF(0, 0, fill, h))
-        p.setPen(QColor(20, 20, 22))
-        p.drawText(box, flags, self.label)
-
 
 class Toggle(QWidget):
     toggled = Signal(bool)
@@ -2623,13 +2599,13 @@ class PillLink(QAbstractButton):
     """Quiet pill-shaped text button: a faint fill that lightens on hover."""
     H = 28
 
-    def __init__(self, text):
+    def __init__(self, text, size=13):
         super().__init__()
         self.setText(text)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         f = QFont(self.font())
-        f.setPixelSize(13)
+        f.setPixelSize(size)
         f.setStyleStrategy(QFont.NoSubpixelAntialias)
         self.setFont(f)
         self.setFixedSize(QFontMetrics(f).horizontalAdvance(text) + 28, self.H)
@@ -2795,6 +2771,7 @@ class ResultPopup(Panel):
     closes it sooner and "View log" opens the Activity page."""
     view_log = Signal()
     H, GAP, SHOW_MS = 56, 14, 2500
+    TEXT_PX = 14  # title, the line under it and "View log" all use this one size
     BAR_ROOM = 14  # extra height while a progress bar is shown, so it has its own space under the text
     IN, OUT = 0.6, 0.92  # scale it grows from / shrinks to
     TINT, WASH = 100, 7  # dark tint over the blur; white wash makes it a touch brighter than the app
@@ -2826,19 +2803,19 @@ class ResultPopup(Panel):
         col.addStretch()
         self.title = TintLabel("", TEXT)
         tf = QFont(self.title.font())
-        tf.setPixelSize(15)
+        tf.setPixelSize(self.TEXT_PX)
         tf.setWeight(QFont.Medium)
         self.title.setFont(tf)
         self.sub = TintLabel("", MUTED)
         sf = QFont(self.sub.font())
-        sf.setPixelSize(13)
+        sf.setPixelSize(self.TEXT_PX)
         self.sub.setFont(sf)
         col.addWidget(self.title)
         col.addWidget(self.sub)
         col.addStretch()
         lay.addLayout(col)
         lay.addSpacing(24)
-        link = PillLink("View log")
+        link = PillLink("View log", self.TEXT_PX)
         link.clicked.connect(self.view_log)
         lay.addWidget(link)
         x = ClearButton(self)
@@ -5810,8 +5787,8 @@ class Kernel(QWidget):
         total, free = info["total"], info["free"]
         used = max(0, total - free)
         info["row"].sub.setText(self.drive_name(root))
-        info["usage"].setText(f"{apps.human(used)} of {apps.human(total)}")
-        info["pct"].setText(f"{round(used / total * 100) if total else 0}%")
+        info["usage"].setText(f"{drive_size(used, total)} used of {drive_size(total)}")
+        info["bar"].setToolTip(f"{round(used / total * 100) if total else 0}% used")
         info["bar"].set_value(total_fraction(total, free))
 
     def show_drives(self, items):
@@ -5825,21 +5802,26 @@ class Kernel(QWidget):
             self.storage_apps = {}
             self.update_drive_filter(items)
             for root, label, free, total in items:
-                # title: the volume label and letter; second line: the disk's name; right: bar with used-of-total inside
+                # title: the volume label and letter; second line: the disk's name; right: bar with used-of-total under it
                 row = Row(f"{label} ({root[:2]})", self.drive_name(root))
                 row.text_col.setSpacing(4)
                 row.sub.setTextFormat(Qt.PlainText)
                 row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
-                bar = LabeledBar()
-                bar.setFixedHeight(28)
+                bar = Bar()
+                bar.setFixedHeight(10)
                 bar.setFixedWidth(320)
                 bar.track_color = BAR_TRACK_COLOR
-                row.right.addWidget(bar)
-                pct = QLabel("")
-                pct.setStyleSheet("font-size: 15px; font-weight: 500;")
-                pct.setFixedWidth(44)
-                pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                row.right.addWidget(pct)
+                usage = QLabel("")
+                usage.setObjectName("muted")
+                usage.setStyleSheet("font-size: 14px;")
+                usage.setFixedWidth(320)
+                meter = QWidget()  # the bar with its used-of-total line underneath
+                meter_lay = QVBoxLayout(meter)
+                meter_lay.setContentsMargins(0, 0, 0, 0)
+                meter_lay.setSpacing(8)
+                meter_lay.addWidget(bar)
+                meter_lay.addWidget(usage)
+                row.right.addWidget(meter)
                 row.right.addSpacing(14)
                 manage = Button("Manage")
                 manage.setCursor(Qt.PointingHandCursor)
@@ -5847,7 +5829,7 @@ class Kernel(QWidget):
                 manage.clicked.connect(lambda _=False, r=root: self.manage_drive(r))
                 row.right.addWidget(manage)
                 self.drive_box.addWidget(row)
-                self.drive_rows[root] = {"row": row, "bar": bar, "usage": bar, "pct": pct,  # the bar carries the used-of-total text
+                self.drive_rows[root] = {"row": row, "bar": bar, "usage": usage,
                                          "total": total, "free": free, "state": ""}
         cached = None if self.scan_force else storage.load_cache(
             os.path.join(self.cfg.dir, "storage_cache.json"), roots)
