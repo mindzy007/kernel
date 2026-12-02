@@ -852,6 +852,7 @@ class Bar(QWidget):
         p.fillPath(track, QColor(self.track_color))
         p.setClipPath(track)
         p.setPen(Qt.NoPen)
+        p.setOpacity(1.0 - 0.5 * self._scan)  # while scanning the fill dims a little, so the sweep below shows on it
         if self._order:
             x = 0.0
             shown = [(c, w * f) for c, f in self.current().items() if w * f > 0.5]
@@ -869,11 +870,12 @@ class Bar(QWidget):
             seg = w * 0.3
             x = (w + seg) * ((time.monotonic() * 0.8) % 1.0) - seg
             p.drawRect(QRectF(x, 0, seg, h))
+        p.setOpacity(1.0)
         if self._scan > 0.001:
             band = w * 0.35
             x = (w + band) * ((time.monotonic() * 0.7) % 1.0) - band
             g = QLinearGradient(x, 0, x + band, 0)
-            peak = int(120 * self._scan)
+            peak = int(210 * self._scan)
             g.setColorAt(0.0, QColor(255, 255, 255, 0))
             g.setColorAt(0.5, QColor(255, 255, 255, peak))
             g.setColorAt(1.0, QColor(255, 255, 255, 0))
@@ -5773,6 +5775,7 @@ class Kernel(QWidget):
         if root not in self.drive_rows:
             return
         self.set_rescan_enabled(False)  # one scan at a time
+        self.drive_rows[root]["bar"].set_scanning(True)  # the bar sweeps until the new result lands
 
         def work():
             storage.lower_priority()
@@ -5882,6 +5885,7 @@ class Kernel(QWidget):
             info.update(total=total, free=free)
             if not cached:
                 info["state"] = "scanning"
+                info["bar"].set_scanning(True)
             self.update_drive_row(root)
         if cached:  # fresh saved results: no scan at all
             for root in roots:
@@ -5988,6 +5992,7 @@ class Kernel(QWidget):
         info = self.drive_rows.get(root)
         if info:
             info["state"] = "skipped" if res.get("skipped") else ("failed" if res.get("failed") else "done")
+            info["bar"].set_scanning(False)
             self.update_drive_row(root)
         self.storage_apps[root] = res.get("apps", [])
 
@@ -6005,10 +6010,13 @@ class Kernel(QWidget):
         row = Row(app["name"], " · ".join(details))
         row.sub.setWordWrap(True)
         row.sub.setTextFormat(Qt.RichText)
-        row.text_col.setSpacing(6)
+        # name -> publisher is 3px (it was 6), so the publisher and path chip ride a little closer to the name;
+        # publisher -> path chip is 10px (3 + 4 + 3)
+        row.text_col.setSpacing(3)
         if openable:
             link = PathChip(loc)
             link.clicked.connect(lambda path=loc: os.startfile(path))
+            row.text_col.addSpacing(4)
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
             row.chip = link
         row.title_row.insertWidget(1, PillLabel(kind, (160, 160, 166), (190, 190, 196)))  # one grey badge for every kind
