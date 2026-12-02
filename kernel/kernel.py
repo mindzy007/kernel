@@ -1141,6 +1141,11 @@ class PillLabel(QWidget):
         x = (self.width() - ink.width()) / 2 - ink.left()
         cap = fm.tightBoundingRect("H")
         baseline = self.height() / 2 - cap.top() / 2
+        # land the baseline (and the left edge) on a whole device pixel: a fractional one gets anti-aliased across
+        # two pixel rows, so the same badge looked a pixel higher or lower depending on where it was placed
+        dpr = self.devicePixelRatioF()
+        baseline = round(baseline * dpr) / dpr
+        x = round(x * dpr) / dpr
         p.drawText(QPointF(x, baseline), self.text)
 
 
