@@ -1979,7 +1979,7 @@ class TaskRow(Row):
             self.reversible = False
             self.right.addWidget(self.revert)
         if not self.reversible and self.apply is not None:
-            self.add_badge(PillLabel("Cannot be reverted"))
+            self.add_badge(PillLabel("Irreversible"))
             self.sub.setText(self.sub.text().replace(" This cannot be reverted.", "").replace("This cannot be reverted.", "").strip())
         self.toggle = None
         if on_apply is None:  # a row without an Apply button (Settings) is controlled by its switch
@@ -2006,7 +2006,7 @@ class RunRow(Row):
         super().__init__(title, subtitle)
         self.sub.setWordWrap(True)
         if warn:
-            self.add_badge(PillLabel("Cannot be reverted"))
+            self.add_badge(PillLabel("Irreversible"))
         self.b = Button("Run")
         self.b.setCursor(Qt.PointingHandCursor)
         self.b.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
@@ -4351,7 +4351,7 @@ class TitleBar(QWidget):
         lay.setSpacing(0)
         self.title = QLabel("Kernel")
         self.title.setObjectName("h1")
-        self.title.setStyleSheet("font-size: 22px; background: transparent;")
+        self.title.setStyleSheet("font-size: 17px; background: transparent;")
         lay.addSpacing(14)
         lay.addWidget(self.title)
         lay.addStretch()
