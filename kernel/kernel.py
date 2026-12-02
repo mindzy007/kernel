@@ -1111,7 +1111,7 @@ class NoToolTips(QObject):
 class PillLabel(QWidget):
     """Small fully-rounded, antialiased badge."""
 
-    def __init__(self, text, rgb=(255, 98, 104), text_rgb=(229, 120, 125)):
+    def __init__(self, text, rgb=(255, 98, 104), text_rgb=(229, 120, 125), vpad=4):
         super().__init__()
         self.text, self.rgb, self.text_rgb = text, rgb, text_rgb
         f = QFont(self.font())
@@ -1119,7 +1119,7 @@ class PillLabel(QWidget):
         f.setWeight(QFont.Normal)
         self.setFont(f)
         fm = QFontMetrics(f)
-        self.setFixedSize(fm.horizontalAdvance(text) + 22, fm.height() + 4)
+        self.setFixedSize(fm.horizontalAdvance(text) + 22, fm.height() + 2 * vpad)  # vpad: space above and below the text
         self.setAttribute(Qt.WA_TranslucentBackground)
 
     def paintEvent(self, _):
@@ -1132,11 +1132,13 @@ class PillLabel(QWidget):
         p.drawRoundedRect(r, rad, rad)
         p.setPen(QColor(*self.text_rgb))
         fm = QFontMetricsF(self.font())
-        # centre on the ink of this exact text (ascenders to baseline, plus any descenders), not on the line box
-        # or on cap height, so the badge looks centred whatever the text holds
+        # horizontally: centre the ink of this exact text (not its advance, which includes side bearings).
+        # vertically: centre cap height to baseline, the same for every badge, so a descender ("y", "g") never
+        # pushes the text up and badges with different text sit at the same height
         ink = fm.tightBoundingRect(self.text)
-        x = (self.width() - fm.horizontalAdvance(self.text)) / 2
-        baseline = self.height() / 2 - (ink.top() + ink.bottom()) / 2
+        x = (self.width() - ink.width()) / 2 - ink.left()
+        cap = fm.tightBoundingRect("H")
+        baseline = self.height() / 2 - cap.top() / 2
         p.drawText(QPointF(x, baseline), self.text)
 
 
@@ -1269,9 +1271,11 @@ class UpdateBar(QWidget):
 
 
 class Row(HoverFrame):
-    def add_badge(self, badge):
-        """Put a badge after the title without letting it make the title line taller than a plain row's."""
-        badge.setFixedHeight(min(badge.height(), self.title_label.sizeHint().height()))
+    def add_badge(self, badge, cap=False):
+        """Put a badge after the title. The badge keeps its own height (and may make the title line a little taller
+        than a plain row's); cap=True squeezes it down to the title line's height instead."""
+        if cap:
+            badge.setFixedHeight(min(badge.height(), self.title_label.sizeHint().height()))
         self.title_label.setMaximumWidth(self.title_adv + 3)  # hug the title text: the gap is then just the spacing
         self.title_row.insertWidget(1, badge, 0, Qt.AlignVCenter)
 
@@ -5685,6 +5689,8 @@ class Kernel(QWidget):
         row = RunRow(name, next(t[2] for t in TASKS if t[3] is fn),
                      lambda _=False, n=name, f=fn: self.run_tasks([(n, f)]),
                      is_active(fn), warn=show_revert and fn.__name__ != "t_system_repair", show_revert=show_revert)
+        if fn.__name__ == "t_system_repair":  # DISM + SFC take a while: say so up front
+            row.add_badge(PillLabel("May take a few minutes", (255, 152, 0), (255, 176, 66)))
         self.action_rows.append((row, fn))
         return row
 
