@@ -1134,22 +1134,24 @@ class PillLabel(QWidget):
 class PathChip(QWidget):
     """Button-like chip: "Open in Explorer" plus the folder path. Fades a brighter fill in on hover."""
     clicked = Signal()
-    PAD, GAP, H = 12, 10, 28
+    PAD, GAP, H = 11, 10, 30
 
-    def __init__(self, path):
+    def __init__(self, path, dark=False):
         super().__init__()
-        self.path, self._hover = path, 0.0
+        self.path, self._hover, self._dim = path, 0.0, 0.0
+        # dark: a fainter fill and border, for chips that sit straight on the page background
+        self.fill_a, self.edge_a = (6, 10) if dark else (14, 14)
         f = QFont(self.font())
         f.setPixelSize(13)
         self.setFont(f)
-        self.fm = QFontMetrics(f)
         bold = QFont(f)
         bold.setWeight(QFont.Medium)
-        self.bold, self.label = bold, "Open in Explorer \u2197"
+        self.bold, self.label = bold, ""  # just the path; clicking opens it in Explorer
         self.label_w = QFontMetrics(bold).horizontalAdvance(self.label)
         self.setFixedHeight(self.H)
-        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)  # hugs the path; only shrinks when the row is too narrow
         self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Open in Explorer")
         self.anim = QVariantAnimation(self)
         self.anim.setDuration(160)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -1165,11 +1167,38 @@ class PathChip(QWidget):
         self.anim.setEndValue(end)
         self.anim.start()
 
+    def set_dim(self, v):
+        self._dim = v
+        self.update()
+
+    @property
+    def fm(self):
+        # Measured live: the app stylesheet swaps the font family when the widget is polished, so metrics
+        # taken in __init__ were for a different font than the one painted (the cause of the extra right gap).
+        self.ensurePolished()
+        return QFontMetrics(self.font())
+
+    def changeEvent(self, e):
+        if e.type() in (QEvent.FontChange, QEvent.StyleChange):
+            self.updateGeometry()
+            self.update()
+        super().changeEvent(e)
+
+    def natural_width(self):
+        return self.PAD * 2 + self.fm.horizontalAdvance(self.path)
+
+    def set_wanted_width(self, w):
+        """Ask for this width (the longest path among the chips). It only shrinks, and so cuts a path
+        with '...', when its row has no room for that much."""
+        self._want = 0  # each chip hugs its own full path; no shared width
+        self.updateGeometry()
+
     def sizeHint(self):
-        return QSize(self.PAD * 2 + self.label_w + self.GAP + self.fm.horizontalAdvance(self.path), self.H)
+        return QSize(max(self.natural_width(), getattr(self, "_want", 0)), self.H)
 
     def minimumSizeHint(self):
-        return QSize(self.PAD * 2 + self.label_w, self.H)
+        # never wider than the chip's own text: a fixed floor here is what padded short paths on the right
+        return QSize(min(self.natural_width(), self.PAD * 2 + 80), self.H)
 
     def enterEvent(self, e):
         self._fade(1.0)
@@ -1185,22 +1214,23 @@ class PathChip(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         h = self._hover
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setBrush(QColor(255, 255, 255, int(14 + 12 * h)))
-        p.setPen(QPen(QColor(255, 255, 255, int(14 + 10 * h)), 1))
-        p.drawRoundedRect(r, 9, 9)
-        x = self.PAD
-        p.setFont(self.bold)
-        p.setPen(QColor(255, 255, 255))
-        p.drawText(QRectF(x, 0, self.label_w, self.height()), Qt.AlignVCenter | Qt.AlignLeft, self.label)
-        x += self.label_w + self.GAP
-        room = self.width() - x - self.PAD
+        p.setOpacity(1.0 - self._dim)
+        fm = self.fm
+        room = self.width() - self.PAD * 2
+        text = fm.elidedText(self.path, Qt.ElideMiddle, max(room, 0))
+        tw = fm.horizontalAdvance(text)
+        # The box is drawn exactly as wide as the text it holds plus equal padding, so a path that had to be
+        # cut with '...' (which rarely fills the room to the pixel) can't leave a gap on the right.
+        box_w = min(self.width(), self.PAD * 2 + tw)
+        r = QRectF(0, 0, box_w, self.height()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setBrush(QColor(255, 255, 255, int(self.fill_a + 12 * h)))
+        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + 10 * h)), 1))
+        p.drawRoundedRect(r, 8, 8)
         if room > 20:
             p.setFont(self.font())
             g = int(138 + 34 * h)
             p.setPen(QColor(g, g, g))
-            p.drawText(QRectF(x, 0, room, self.height()), Qt.AlignVCenter | Qt.AlignLeft,
-                       self.fm.elidedText(self.path, Qt.ElideMiddle, room))
+            p.drawText(QRectF(self.PAD, 0, tw + 2, self.height()), Qt.AlignVCenter | Qt.AlignLeft, text)
 
 
 class UpdateBar(QWidget):
@@ -1279,29 +1309,31 @@ class Row(HoverFrame):
         lay.addLayout(self.right)
 
 
-class RingGauge(QWidget):
-    """A drive's usage as a ring of soft-cornered segments, one per category, biggest first from the top and clockwise, with
-    the free space as a faint arc at the end. The arcs draw themselves on when the panel opens; hovering one lifts
-    it (slightly larger, lighter) and fades the others. The used total sits in the middle."""
+class DensityChart(QWidget):
+    """A drive's usage as overlapping translucent bell curves (a density plot). Each category has a fixed slot
+    left to right, so every drive looks alike; a curve's area is its share of the used space, and an empty
+    category is just a flat line. Free space is one faint wide curve behind them. Curves rise when the panel
+    opens; hovering one lifts it and fades the others. The used total sits above."""
     hovered = Signal(int)
-    R, W, GAP, C = 100.0, 18.0, 3.0, 3.0  # ring radius, ring thickness, gap between segments, corner radius
+    PAD, TOP, BASE = 18, 84, 22  # side margin, top of the plot, space under the baseline
 
     def __init__(self):
         super().__init__()
-        self.setFixedSize(260, 250)
+        self.setFixedSize(300, 240)
         self.setMouseTracking(True)
-        self.slices = []  # (name, bytes, "#rrggbb")
-        self.spans = {}  # slice index -> (start, end) along the ring's centre line, in px, clockwise from the top
+        self.slices = []  # (name, bytes, "#rrggbb"); "Free" last
+        self.center = None  # (used, total)
+        self.curves = {}  # slice index -> (centre x, sigma, relative height 0..1)
         self._sweep, self.hover, self.pops = 1.0, -1, []
         self.sweep_anim = QVariantAnimation(self)
-        self.sweep_anim.setDuration(1300)
-        self.sweep_anim.setEasingCurve(bezier_curve(0.22, 0.61, 0.36, 1.0))  # smooth ease-out, no hard start or stop
+        self.sweep_anim.setDuration(1100)
+        self.sweep_anim.setEasingCurve(bezier_curve(0.22, 0.61, 0.36, 1.0))
         self.sweep_anim.valueChanged.connect(self._set_sweep)
         self._pending = -1
-        self.settle = QTimer(self)  # the pointer must rest on a group a moment before the highlight moves
+        self.settle = QTimer(self)
         self.settle.setSingleShot(True)
         self.settle.timeout.connect(lambda: self._set_hover(self._pending))
-        self.tick = QTimer(self)  # eases every group toward its hover target, so hover never snaps
+        self.tick = QTimer(self)
         self.tick.setInterval(8)
         self.tick.setTimerType(Qt.PreciseTimer)
         self._last = time.perf_counter()
@@ -1312,8 +1344,8 @@ class RingGauge(QWidget):
         self.update()
 
     def _ease(self):
-        now = time.perf_counter()  # ease by real elapsed time, so it is equally smooth at any frame rate
-        k = 1 - math.exp(-min(now - self._last, 0.05) / 0.26)
+        now = time.perf_counter()
+        k = 1 - math.exp(-min(now - self._last, 0.05) / 0.2)
         self._last = now
         busy = False
         for i, v in enumerate(self.pops):
@@ -1339,123 +1371,108 @@ class RingGauge(QWidget):
         self.sweep_anim.setEndValue(1.0)
         self.sweep_anim.start()
 
+    def set_center(self, used, total):
+        self.center = (used, total)
+        self.update()
+
     def _layout(self):
-        """Arc lengths proportional to size, but never shorter than a small rounded pill: a tiny category stays
-        visible (and hoverable) and the extra length is taken from the big ones."""
-        circ = 2 * math.pi * self.R
-        total = sum(sl[1] for sl in self.slices) or 1
-        used = sorted((i for i, sl in enumerate(self.slices) if sl[0] != "Free"), key=lambda i: -self.slices[i][1])
-        free = [i for i, sl in enumerate(self.slices) if sl[0] == "Free"]
-        lens = {i: self.slices[i][1] / total * circ for i in used}
-        floor = 2 * self.C + self.GAP + 3  # the narrowest a segment gets: a small soft-cornered block
-        deficit = sum(max(0.0, floor - n) for n in lens.values())
-        lens = {i: max(n, floor) for i, n in lens.items()}
-        donors = [i for i, n in lens.items() if n > floor * 2]
-        pool = sum(lens[i] for i in donors)
-        if deficit and pool:
-            for i in donors:
-                lens[i] -= deficit * lens[i] / pool
-        self.spans, pos = {}, 0.0
-        for i in used:
-            self.spans[i] = (pos, pos + lens[i])
-            pos += lens[i]
-        for i in free:
-            self.spans[i] = (pos, circ)
+        x0, x1 = self.PAD, self.width() - self.PAD
+        used = [i for i, s in enumerate(self.slices) if s[0] != "Free"]
+        total = sum(self.slices[i][1] for i in used)
+        raw = {}
+        for n, i in enumerate(used):
+            size = self.slices[i][1]
+            if size <= 0 or total <= 0:
+                continue
+            share = size / total
+            sigma = (x1 - x0) * (0.05 + 0.09 * math.sqrt(share))
+            raw[i] = ((x0 + (n + 0.5) / len(used) * (x1 - x0)), sigma, share / sigma)  # area = share
+        peak = max((h for _, _, h in raw.values()), default=1.0)
+        self.curves = {i: (mu, sg, h / peak) for i, (mu, sg, h) in raw.items()}
+        for i, s in enumerate(self.slices):
+            if s[0] == "Free" and s[1] > 0:
+                self.curves[i] = ((x0 + x1) / 2, (x1 - x0) * 0.22, 0.34)
 
     def set_slices(self, slices):
-        slices = [s for s in slices if s[1] > 0]
         if slices == self.slices:
             return
-        self.slices = slices
+        self.slices = list(slices)
         self._layout()
-        self.pops = [0.0] * len(slices)
+        self.pops = [0.0] * len(self.slices)
         self.hover = -1
         self.replay()
 
-    def _arc(self, p, a0, a1, reveal, radius, color):
-        """One segment occupying the slot a0..a1 (px along the ring), drawn on up to `reveal`. The corners are
-        rounded by growing a slightly smaller sector outward by C with round joins, then filling it once."""
-        inset = self.C + self.GAP / 2
-        start = a0 + inset
-        end = min(a1 - inset, max(start, reveal - self.C))
-        if reveal <= a0 or end < start:
-            return
-        cx, cy = self.width() / 2, self.height() / 2
-        r_out, r_in = radius + self.W / 2 - self.C, radius - self.W / 2 + self.C
-        outer = QRectF(cx - r_out, cy - r_out, r_out * 2, r_out * 2)
-        inner = QRectF(cx - r_in, cy - r_in, r_in * 2, r_in * 2)
-        deg0 = 90 - math.degrees(start / self.R)  # Qt measures from 3 o'clock, counter-clockwise
-        span = -math.degrees(max(end - start, 0.2) / self.R)
-        core = QPainterPath()
-        core.arcMoveTo(outer, deg0)
-        core.arcTo(outer, deg0, span)
-        core.arcTo(inner, deg0 + span, -span)
-        core.closeSubpath()
-        grow = QPainterPathStroker()
-        grow.setWidth(self.C * 2)
-        grow.setJoinStyle(Qt.RoundJoin)
-        p.fillPath(core.united(grow.createStroke(core)), color)
+    def _height(self, i, x):
+        mu, sg, h = self.curves[i]
+        return h * math.exp(-0.5 * ((x - mu) / sg) ** 2)
 
     def paintEvent(self, _):
         if not self.slices:
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        circ = 2 * math.pi * self.R
+        w, base = self.width(), self.height() - self.BASE
+        plot_h = base - self.TOP
         t = min(1.0, self._sweep)
-        reveal = (1 - (1 - t) ** 3) * circ  # arcs draw on clockwise from the top
+        rise = 1 - (1 - t) ** 3
         dim = max(self.pops) if self.pops else 0.0
-        order = sorted(range(len(self.slices)), key=lambda i: self.pops[i])  # the hovered one is drawn last
-        for i in order:
-            name, _size, hexcolor = self.slices[i]
-            pop = self.pops[i]
-            pop = pop * pop * (3 - 2 * pop)
-            empty = name == "Free"  # free space is a faint arc, like the empty part of a gauge
-            c = QColor(hexcolor)
-            if pop > 0.01 and not empty:  # the hovered arc gets lighter, so dark colours read as selected too
-                lift = (0.04 + 0.10 * (1 - c.lightness() / 255)) * pop
-                c = QColor(int(c.red() + (255 - c.red()) * lift), int(c.green() + (255 - c.green()) * lift),
-                           int(c.blue() + (255 - c.blue()) * lift))
-            ghost = 0.16 + 0.12 * pop if empty else 1.0
-            p.setOpacity(ghost * (1 - 0.32 * dim * (1 - pop)))  # the others dim a little, so the hovered one stands out
-            a0, a1 = self.spans[i]
-            self._arc(p, a0, a1, reveal, self.R + 1.5 * pop, c)
-        # the used total in the middle
-        used = sum(sl[1] for sl in self.slices if sl[0] != "Free")
-        total = sum(sl[1] for sl in self.slices)
+        used = sum(s[1] for s in self.slices if s[0] != "Free")
+        total = sum(s[1] for s in self.slices)
+        if self.center:
+            used, total = self.center
         p.setOpacity(min(1.0, self._sweep * 2))
         big = QFont(self.font())
         big.setPixelSize(30)
         big.setWeight(QFont.Medium)
         p.setFont(big)
         p.setPen(QColor(TEXT))
-        mid = self.rect().adjusted(0, -12, 0, -12)
-        p.drawText(mid, Qt.AlignCenter, apps.human(used))
+        p.drawText(QRectF(0, 4, w, 40), int(Qt.AlignCenter), apps.human(used))
         small = QFont(self.font())
         small.setPixelSize(13)
         p.setFont(small)
         p.setPen(QColor(MUTED))
-        p.drawText(self.rect().adjusted(0, 34, 0, 34), Qt.AlignCenter, f"of {apps.human(total)} used")
+        p.drawText(QRectF(0, 42, w, 20), int(Qt.AlignCenter), f"of {apps.human(total)}")
+        p.setOpacity(1.0)
+        p.setPen(QPen(QColor(255, 255, 255, 26), 1))
+        p.drawLine(QPointF(self.PAD - 6, base), QPointF(w - self.PAD + 6, base))
+        p.setPen(Qt.NoPen)
+        order = sorted(self.curves, key=lambda i: (self.slices[i][0] != "Free", self.pops[i]))  # free behind, hovered on top
+        xs = [self.PAD - 6 + n * 2 for n in range((w - 2 * self.PAD + 12) // 2 + 1)]
+        for i in order:
+            name, _size, hexcolor = self.slices[i]
+            pop = self.pops[i]
+            pop = pop * pop * (3 - 2 * pop)
+            c = QColor(hexcolor)
+            if name == "Free":
+                alpha = 34 + 34 * pop
+            else:
+                alpha = (178 + 60 * pop) * (1 - 0.5 * dim * (1 - pop))
+            c.setAlpha(int(alpha))
+            path = QPainterPath()
+            path.moveTo(xs[0], base)
+            for x in xs:
+                path.lineTo(x, base - self._height(i, x) * plot_h * rise * (1 + 0.04 * pop))
+            path.lineTo(xs[-1], base)
+            path.closeSubpath()
+            p.fillPath(path, c)
 
     def _hit(self, pos):
-        cx, cy = self.width() / 2, self.height() / 2
-        dx, dy = pos.x() - cx, pos.y() - cy
-        if abs(math.hypot(dx, dy) - self.R) > self.W / 2 + 8:  # on the ring, with a little room either side
+        base = self.height() - self.BASE
+        plot_h = base - self.TOP
+        rise = 1 - (1 - min(1.0, self._sweep)) ** 3
+        if not self.curves or pos.y() > base + 8:
             return -1
-        angle = math.atan2(dx, -dy)  # 0 at the top, growing clockwise
-        if angle < 0:
-            angle += 2 * math.pi
-        along = angle * self.R
-        circ = 2 * math.pi * self.R
-        if along > (1 - (1 - min(1.0, self._sweep)) ** 3) * circ:  # arcs that have not drawn on yet can't be hovered
-            return -1
-        best, best_d = -1, 1e9
-        for i, (a0, a1) in self.spans.items():
-            d = 0.0 if a0 <= along <= a1 else min(abs(along - a0), abs(along - a1))  # the gaps count: no dead spots
-            if d < best_d:
-                best, best_d = i, d
-        return best
+        for group in (False, True):  # real categories first; free space only where nothing else is
+            best, best_top = -1, 1e9
+            for i in self.curves:
+                if (self.slices[i][0] == "Free") != group:
+                    continue
+                top = base - self._height(i, pos.x()) * plot_h * rise
+                if pos.y() >= top - 6 and top < best_top and base - top > 3:
+                    best, best_top = i, top
+            if best >= 0:
+                return best
+        return -1
 
     def _set_hover(self, idx):
         if idx == self.hover:
@@ -1473,7 +1490,7 @@ class RingGauge(QWidget):
             self.settle.stop()
         elif idx != self._pending or not self.settle.isActive():
             self._pending = idx
-            self.settle.start(90 if idx < 0 else 12)  # leaving is slower than switching: no flicker in the gaps
+            self.settle.start(90 if idx < 0 else 12)
 
     def leaveEvent(self, e):
         self._pending = -1
@@ -1749,13 +1766,22 @@ class LineDim:
             label.set_tint(QColor(int(base.red() + (t.red() - base.red()) * v),
                                   int(base.green() + (t.green() - base.green()) * v),
                                   int(base.blue() + (t.blue() - base.blue()) * v)))
+        fx = getattr(self.line, "fx", None)
+        if fx is not None:
+            fx.setOpacity(1.0 - v)
 
 
 class DrivePanel(QWidget):
-    """Details for one drive: a 3D pie plus the stats that matter (used/free, breakdown, biggest folders)."""
+    """Details for one drive. Left: the ring. Right: ONE list style used twice (by type, then largest items).
+    Every row reads dot | name | bar | size | share, and every bar and share is a fraction of the whole drive,
+    so rows from both lists compare directly. Hovering a ring segment highlights its rows in both lists."""
 
     HINT = "Hover a group for details"
-    LEFT_W = 340  # width of the pie column; the drive line is elided to fit it
+    LEFT_W = 340  # width of the ring column; the drive line is elided to fit it
+    NAME_W, BAR_W, SIZE_W, PCT_W = 250, 120, 84, 46  # the same columns in every row
+    FREE_DOT = "#44444a"  # free space: the same faint grey as its ring segment
+    CATEGORIES_SHOWN = ("Apps", "Games", "Documents & files", "System", "Other")
+    MIN_OTHER = 100 * 1024 ** 2  # an Other smaller than this is noise: folded into System
 
     def __init__(self):
         super().__init__()
@@ -1763,8 +1789,8 @@ class DrivePanel(QWidget):
         lay.setContentsMargins(26, 22, 26, 22)
         lay.setSpacing(36)
         left = QVBoxLayout()
-        left.setSpacing(2)  # pie, drive line and highlighted-item line sit close together
-        self.pie = RingGauge()
+        left.setSpacing(2)
+        self.pie = DensityChart()
         self.pie.hovered.connect(self._hover)
         self.caption = QLabel("")
         self.caption.setAlignment(Qt.AlignCenter)
@@ -1783,7 +1809,7 @@ class DrivePanel(QWidget):
         self.right.setSpacing(16)
         lay.addLayout(self.right, 1)
         self.default_caption, self.total = "", 0
-        self.lines = []  # (widget, dimmer) of each breakdown line, in slice order
+        self.lines = []  # (row widget, dimmer) for every row in both lists
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -1792,41 +1818,29 @@ class DrivePanel(QWidget):
         p.setBrush(QColor(255, 255, 255, 5))
         p.drawRoundedRect(QRectF(self.rect()), 14, 14)
 
-    def _dim_lines(self, idx):
-        """Fade every breakdown line except the hovered one (all full again when nothing is hovered)."""
-        for i, (w, ov) in enumerate(self.lines):
+    def _dim_lines(self, name):
+        """Fade every row except those of the hovered group (all full again when nothing is hovered)."""
+        for w, ov in self.lines:
             anim = QVariantAnimation(w)
             anim.setDuration(140)
             anim.setStartValue(ov.amount)
-            anim.setEndValue(0.6 if idx >= 0 and i != idx else 0.0)
+            anim.setEndValue(0.6 if name and w.cat != name else 0.0)
             anim.valueChanged.connect(ov.set_amount)
             w._anim = anim  # keep a reference so it is not garbage collected
             anim.start()
 
     def _hover(self, idx):
-        self._dim_lines(idx)
         if idx < 0:
+            self._dim_lines(None)
             self.detail.set_text(self.HINT, MUTED)
             return
         name, size, _ = self.pie.slices[idx]
-        self.detail.set_text(f"{name}  ·  {apps.human(size)}  ·  {self._pct(size)}", "#a9a9a9")
+        self._dim_lines(name)
+        self.detail.set_text(f"{name}  \u00b7  {apps.human(size)}  \u00b7  {self._pct(size)}", "#a9a9a9")
 
     def _pct(self, size):
         v = size / self.total * 100 if self.total else 0
         return "<1%" if 0 < v < 1 else f"{v:.0f}%"
-
-    def _stat(self, label, value, sub, color="#ffffff"):
-        box = QVBoxLayout()
-        box.setSpacing(4)
-        a = QLabel(label)
-        a.setObjectName("muted")
-        b = QLabel(value)
-        b.setStyleSheet(f"font-size: 22px; font-weight: 500; color: {color};")
-        c = QLabel(sub)
-        c.setObjectName("muted")
-        for w in (a, b, c):
-            box.addWidget(w)
-        return box
 
     def _heading(self, text):
         h = QLabel(text)
@@ -1834,58 +1848,68 @@ class DrivePanel(QWidget):
         h.setStyleSheet("font-size: 13px;")
         return h
 
-    def _line(self, color, name, size, pct):
+    def _row(self, cat, color, name, size, path=None):
+        """The one row used everywhere: dot | name + bar (or a clickable path for folders) | size | share of drive."""
         w = QWidget()
+        w.cat = cat
         h = QHBoxLayout(w)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(12)
         dot = TintLabel("\u25cf", color)
         dot.setStyleSheet("font-size: 13px;")
-        nm = TintLabel(name, TEXT)
-        nm.setStyleSheet("font-size: 15px; font-weight: 500;")
-        sz = TintLabel(size, TEXT)
+        frac = size / self.total if self.total else 0
+        if path:  # a folder: its path as a clickable chip, no bar
+            nm = None
+            mid = PathChip(path, dark=True)
+            w.chip = mid
+            mid.clicked.connect(lambda d=path: os.startfile(d) if os.path.isdir(d) else None)
+        else:
+            nm = TintLabel(name, TEXT)
+            nm.setStyleSheet("font-size: 15px; font-weight: 500;")
+            nm.setFixedWidth(self.NAME_W)
+            nm.setText(QFontMetrics(nm.font()).elidedText(name, Qt.ElideRight, self.NAME_W))
+            mid = Bar()
+            mid.setFixedHeight(6)
+            mid.setFixedWidth(self.BAR_W)
+            mid.set_value(0.0)
+            mid.set_segments([(min(1.0, max(frac, 0.015)) if frac > 0 else 0.0, color)])
+        if path:
+            w.fx = type("Fade", (), {"setOpacity": staticmethod(lambda o, c=mid: c.set_dim(1.0 - o))})()
+        else:
+            w.fx = QGraphicsOpacityEffect(mid)
+            mid.setGraphicsEffect(w.fx)
+        sz = TintLabel(apps.human(size), TEXT)
         sz.setStyleSheet("font-size: 15px; font-weight: 500;")
-        sz.setFixedWidth(96)
+        sz.setFixedWidth(self.SIZE_W)
         sz.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        pc = TintLabel(pct, MUTED)
+        pc = TintLabel(self._pct(size), MUTED)
         pc.setObjectName("muted")
         pc.setStyleSheet("font-weight: 500;")
-        pc.setFixedWidth(46)
+        pc.setFixedWidth(self.PCT_W)
         pc.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        w.parts = [(dot, QColor(color)), (nm, QColor(TEXT)), (sz, QColor(TEXT)), (pc, QColor(MUTED))]
-        for x in (dot, nm):
-            h.addWidget(x)
+        w.parts = ([] if path else [(dot, QColor(color))]) + ([(nm, QColor(TEXT))] if nm else []) + [(sz, QColor(TEXT)), (pc, QColor(MUTED))]
+        if not path:
+            h.addWidget(dot)
+        if nm:
+            h.addWidget(nm)
+        h.addWidget(mid)
         h.addStretch()
         h.addWidget(sz)
         h.addWidget(pc)
+        self.lines.append((w, LineDim(w)))
         return w
 
-    def _folder(self, name, size, frac, color):
-        w = QWidget()
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(12)
-        nm = ElidedLabel(name)
-        nm.setStyleSheet("font-size: 15px;")
-        bar = Bar()
-        bar.setFixedHeight(8)
-        bar.setFixedWidth(110)
-        bar.set_value(0.0)
-        bar.set_segments([(max(frac, 0.03), color)])
-        sz = QLabel(apps.human(size))
-        sz.setStyleSheet("font-size: 15px; font-weight: 500;")
-        sz.setFixedWidth(96)
-        sz.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        pc = QLabel(self._pct(size))  # same two right-hand columns as the breakdown lines, so they line up
-        pc.setObjectName("muted")
-        pc.setStyleSheet("font-weight: 500;")
-        pc.setFixedWidth(46)
-        pc.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        h.addWidget(nm, 1)
-        h.addWidget(bar)
-        h.addWidget(sz)
-        h.addWidget(pc)
-        return w
+    def _clean(self, categories, used):
+        """Every category, always, in the same order, adding up to exactly `used` (empty ones are 0)."""
+        cats = {n: s for n, s in categories if s > 0} or {"Other": used}
+        key = "System" if "System" in cats else "Other"
+        cats[key] = cats.get(key, 0) + (used - sum(cats.values()))  # scan was older/newer than the live figure
+        if cats[key] < 0:
+            rest = sum(cats.values()) - cats[key]
+            cats = {n: s * used / (rest or 1) for n, s in cats.items() if n != key}
+        if cats.get("Other", 0) < self.MIN_OTHER and "System" in cats:
+            cats["System"] += cats.pop("Other", 0)  # a few KB of "Other" is noise
+        return [(n, max(0, cats.get(n, 0))) for n in self.CATEGORIES_SHOWN]
 
     def set_data(self, total, free, categories, folders, scanning=False, name=""):
         used = max(0, total - free)
@@ -1893,44 +1917,37 @@ class DrivePanel(QWidget):
         cap = drive_capacity(total)
         squeezed = lambda t: t.replace(" ", "").lower()
         # the model name often already says "2TB": don't repeat it
-        line = name if (name and squeezed(cap) in squeezed(name)) else (f"{name}  ·  {cap}" if name else cap)
+        line = name if (name and squeezed(cap) in squeezed(name)) else (f"{name}  \u00b7  {cap}" if name else cap)
         self.caption.setText(QFontMetrics(self.caption.font()).elidedText(line, Qt.ElideRight, self.LEFT_W - 8))
         self.detail.set_text("Scanning..." if scanning else self.HINT, MUTED)
-        if categories:
-            slices = [(n, s, CATEGORY_COLORS[n]) for n, s in categories]
-        else:
-            slices = [("Used", used, CATEGORY_COLORS["Other"])]
+        cats = self._clean(categories, used)
+        slices = [(n, s, CATEGORY_COLORS.get(n, CATEGORY_COLORS["Other"])) for n, s in cats]
         self.pie.set_slices(slices + [("Free", free, FREE_COLOR)])
+        self.pie.set_center(used, total)
         _clear_layout(self.right)
         self.lines = []
-        pct = round(used / total * 100) if total else 0
-        stats = QHBoxLayout()
-        stats.setSpacing(34)
-        stats.addLayout(self._stat("Used", apps.human(used), f"{pct}% of drive"))
-        stats.addLayout(self._stat("Free", apps.human(free), f"{100 - pct}% available"))
-        stats.addStretch()
-        self.right.addLayout(stats)
-        if categories:
-            self.right.addSpacing(2)
+        if True:
             self.right.addWidget(self._heading("Breakdown"))
             col = QVBoxLayout()
             col.setSpacing(9)
-            for name, size, color in self.pie.slices:
-                line = self._line(color, name, apps.human(size), self._pct(size))
-                self.lines.append((line, LineDim(line)))
-                col.addWidget(line)
+            for n, s, color in slices:
+                col.addWidget(self._row(n, color, n, s))
+            col.addWidget(self._row("Free", self.FREE_DOT, "Free", free))
             self.right.addLayout(col)
-        folders = [f for f in folders if f[1] > 0][:5]
+        folders = [f for f in folders if f[2] and f[1] > 0][:5]  # folders only, with their full path
         if folders:
-            self.right.addSpacing(2)
             self.right.addWidget(self._heading("Largest folders"))
             col = QVBoxLayout()
             col.setSpacing(9)
-            top = folders[0][1] or 1
+            rows = []
             for path, size, _ in folders:
-                name = os.path.basename(path.rstrip("\\")) or path
-                color = CATEGORY_COLORS[storage._top_category(name)]
-                col.addWidget(self._folder(name, size, size / top, color))
+                path = path.rstrip("\\") or path
+                cat = storage._top_category(os.path.basename(path))
+                rows.append(self._row(cat, CATEGORY_COLORS[cat], path, size, path))
+                col.addWidget(rows[-1])
+            width = max(r.chip.natural_width() for r in rows)  # full paths, every chip the same width
+            for r in rows:
+                r.chip.set_wanted_width(width)
             self.right.addLayout(col)
         self.right.addStretch()
 
@@ -6285,6 +6302,7 @@ class Kernel(QWidget):
             link = PathChip(loc)
             link.clicked.connect(lambda path=loc: os.startfile(path))
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
+            row.chip = link
         accent, text = {"Game": ((48, 209, 88), (90, 225, 125)),
                         "App": ((191, 90, 242), (214, 140, 255)),
                         "Store app": ((255, 159, 10), (255, 190, 80))}[kind]
@@ -6348,16 +6366,21 @@ class Kernel(QWidget):
             self.apps_box.addWidget(hint)
             return
         top = max(a["size"] for a in everything) or 1
+        rows = []
         for app in everything[:8]:
-            self.apps_box.addWidget(self.app_row(app, top))
+            rows.append(self.app_row(app, top))
+            self.apps_box.addWidget(rows[-1])
+        self.equalize_chips(rows)
         if len(everything) > 8:
             extra = QWidget()
             lay = QVBoxLayout(extra)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.setSpacing(2)
             for app in everything[8:]:
-                lay.addWidget(self.app_row(app, top))
+                rows.append(self.app_row(app, top))
+                lay.addWidget(rows[-1])
             extra.setVisible(self.apps_expanded)
+            self.equalize_chips(rows)
             QTimer.singleShot(0, lambda: isValid(extra) and [w.ensurePolished() for w in extra.findChildren(QWidget)])
             self.apps_extra = extra
             self.apps_box.addWidget(extra)
@@ -6372,6 +6395,14 @@ class Kernel(QWidget):
             wrap = QWidget()
             wrap.setLayout(holder)
             self.apps_box.addWidget(wrap)
+
+    def equalize_chips(self, rows):
+        """Every path chip the same width: the longest full path. A row only cuts it when it has no room."""
+        chips = [r.chip for r in rows if hasattr(r, "chip")]
+        if chips:
+            width = max(c.natural_width() for c in chips)
+            for c in chips:
+                c.set_wanted_width(width)
 
     def toggle_apps(self):
         extra = self.apps_extra
