@@ -2777,7 +2777,8 @@ class ResultPopup(Panel):
     view_log = Signal()
     H, GAP, SHOW_MS = 56, 14, 2500
     TEXT_PX = 14  # title, the line under it and "View log" all use this one size
-    BAR_ROOM = 14  # extra height while a progress bar is shown, so it has its own space under the text
+    BAR_ROOM = 24  # extra height while a progress bar is shown, so it has its own space under the text
+    BAR_H, BAR_GAP = 4, 4  # bar thickness; gap between the text area and the bar (the rest of BAR_ROOM is padding below it)
     IN, OUT = 0.6, 0.92  # scale it grows from / shrinks to
     TINT, WASH = 100, 7  # dark tint over the blur; white wash makes it a touch brighter than the app
 
@@ -2869,9 +2870,15 @@ class ResultPopup(Panel):
         picture instead of repainting the glass on every frame, so the blur is there from the first frame."""
         dpr = self.devicePixelRatioF()
         w, h = self.width(), self.height()
-        img = QImage(max(int(w * dpr), 1), max(int(h * dpr), 1), QImage.Format_ARGB32_Premultiplied)
+        self.glass_size = (w, h)  # what this picture was built for (paintEvent rebuilds it if the badge changed size since)
+        # round the pixel size UP: at a fractional scale (125%) int() made the picture a pixel smaller than the badge,
+        # which cut off the outline on the right and bottom edges
+        img = QImage(max(math.ceil(w * dpr), 1), max(math.ceil(h * dpr), 1), QImage.Format_ARGB32_Premultiplied)
         img.setDevicePixelRatio(dpr)
-        img.fill(QColor(BG))
+        img.fill(Qt.transparent)  # beyond the rounded shape stays clear (the mask below cuts it anyway)
+        p0 = QPainter(img)
+        p0.fillRect(QRectF(0, 0, w, h), QColor(BG))
+        p0.end()
         p = QPainter(img)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         full = QRectF(0, 0, w, h)
@@ -2903,25 +2910,30 @@ class ResultPopup(Panel):
         if self.glass is None:
             super().paintEvent(e)
             return
+        if self.bg is not None and getattr(self, "glass_size", None) != (self.width(), self.height()):
+            self.fit_glass()  # a stale picture (made for another size) would show cut-off edges or a gap
         p = QPainter(self)
         p.drawImage(0, 0, self.glass)
         if self.progress is not None:
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
-            left, width, y = 28, self.width() - 56, self.height() - 10
-            p.setBrush(QColor(255, 255, 255, 28))
-            p.drawRoundedRect(QRectF(left, y, width, 3), 1.5, 1.5)
-            p.setBrush(QColor(255, 255, 255, 190))
+            bh = self.BAR_H
+            left, width, y = 28, self.width() - 56, self.H + self.BAR_GAP  # fixed under the text: the growing badge reveals it
+            appear = max(0.0, min(1.0, (self.height() - self.H) / self.BAR_ROOM))  # 0..1 while the badge grows
+            appear = appear * appear * (3 - 2 * appear)  # the bar fades in with the growth instead of popping
+            p.setBrush(QColor(255, 255, 255, int(30 * appear)))
+            p.drawRoundedRect(QRectF(left, y, width, bh), bh / 2, bh / 2)
+            p.setBrush(QColor(255, 255, 255, int(200 * appear)))
             if self.marquee:  # a short piece sliding along the track, easing at both ends
                 track = QPainterPath()
-                track.addRoundedRect(QRectF(left, y, width, 3), 1.5, 1.5)
+                track.addRoundedRect(QRectF(left, y, width, bh), bh / 2, bh / 2)
                 p.setClipPath(track)
                 t = (time.monotonic() * 0.7) % 1.0
                 t = t * t * (3 - 2 * t)
                 seg = width * 0.3
-                p.drawRoundedRect(QRectF(left - seg + (width + seg) * t, y, seg, 3), 1.5, 1.5)
+                p.drawRoundedRect(QRectF(left - seg + (width + seg) * t, y, seg, bh), bh / 2, bh / 2)
             else:
-                p.drawRoundedRect(QRectF(left, y, max(3.0, width * self.progress), 3), 1.5, 1.5)
+                p.drawRoundedRect(QRectF(left, y, max(float(bh), width * self.progress), bh), bh / 2, bh / 2)
 
     def live(self):
         if not self.isVisible():
@@ -2929,6 +2941,9 @@ class ResultPopup(Panel):
             return
         if WindowState.moving:
             return
+        grow = getattr(self, "grow", None)
+        if grow is not None and grow.state() == QAbstractAnimation.Running:
+            return  # the capture taken for the growth must stay until it finishes
         self.snap()
         self.update()
 
@@ -2943,21 +2958,24 @@ class ResultPopup(Panel):
     def set_room(self, on):
         """Make the badge taller for the progress bar (on) or put it back to normal height (off)."""
         lay = self.layout()
-        lay.setContentsMargins(18, 0, 14, self.BAR_ROOM if on else 0)
         if getattr(self, "grow", None) is not None:
             self.grow.stop()
         if not on:
+            lay.setContentsMargins(18, 0, 14, 0)
             self.setFixedHeight(self.H)
             return
         self.snap(height=self.H + self.BAR_ROOM)  # one capture covers the whole growth
         self.grow = QVariantAnimation(self)
         self.grow.setStartValue(float(self.height()))
         self.grow.setEndValue(float(self.H + self.BAR_ROOM))
-        self.grow.setDuration(180)
+        self.grow.setDuration(340)
         self.grow.setEasingCurve(QEasingCurve.OutCubic)
 
         def step(v):
-            self.setFixedHeight(int(round(float(v))))
+            h = int(round(float(v)))
+            self.setFixedHeight(h)
+            # the bottom margin grows with the height, so the text area stays exactly H tall and the text does not shift
+            lay.setContentsMargins(18, 0, 14, max(0, h - self.H))
             self.fit_glass()
             self.update()
         self.grow.valueChanged.connect(step)
