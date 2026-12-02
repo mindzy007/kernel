@@ -187,16 +187,15 @@ def glyph_icon(ch, size=20, on_color=TEXT):
     return icon
 
 
+CACHE_HOURS = 24  # saved drive scans are reused this long before the page scans again by itself
+TB_FROM = 10 * 1024 ** 4  # a drive this big (10 TB) is shown in TB; smaller ones in GB
+
+
 def drive_size(n, ref=None):
-    """A drive size in GB, so used and total compare at a glance (773.0 GB, 1863.0 GB). Only a drive of 1000 TB
-    or more steps up, to PB and then EB, so the number stays short. `ref` (the drive's total) picks the unit,
-    so used and total always share one."""
+    """A drive size in GB (773.0 GB) or, for a very large drive, TB (120.50 TB). `ref` (the drive's total) picks
+    the unit, so used and total always share one and compare at a glance."""
     ref = n if ref is None else ref
-    unit, power, digits = "GB", 3, 1
-    for name, p in (("PB", 5), ("EB", 6)):
-        if ref >= 1000 * 1024 ** (p - 1):  # 1000 of the unit below
-            unit, power, digits = name, p, 2
-    return f"{n / 1024 ** power:.{digits}f} {unit}"
+    return f"{n / 1024 ** 4:.2f} TB" if ref >= TB_FROM else f"{n / 1024 ** 3:.1f} GB"
 
 
 def total_fraction(total, free):
@@ -4762,6 +4761,7 @@ class Kernel(QWidget):
     models_ready = Signal(dict)
     storage_ready = Signal(str, dict)
     scan_finished = Signal()
+    drive_rescanned = Signal(str, dict)
     uninstall_done = Signal(object, str)  # the button, its new text (from the uninstall worker thread)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
@@ -5691,17 +5691,12 @@ class Kernel(QWidget):
     def build_storage(self):
         page = Page("Storage")
         header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 16, 0)  # rows keep 16px inside their edge: Rescan lines up with their buttons
+        header.setContentsMargins(0, 0, 16, 0)
         page.col.addSpacing(26)
         label = QLabel("Drives")
         label.setObjectName("section")
         header.addWidget(label)
         header.addStretch()
-        self.rescan_btn = Button("Rescan")
-        self.rescan_btn.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
-        self.rescan_btn.setEnabled(False)
-        self.rescan_btn.clicked.connect(lambda: self.refresh_drives(True))
-        header.addWidget(self.rescan_btn)
         page.col.addLayout(header)
         page.col.addSpacing(8)
         self.drive_box = QVBoxLayout()
@@ -5747,7 +5742,8 @@ class Kernel(QWidget):
         self.drive_models = {}
         self.models_ready.connect(self.apply_models)
         self.storage_ready.connect(self.show_usage)
-        self.scan_finished.connect(lambda: self.rescan_btn.setEnabled(True))
+        self.scan_finished.connect(lambda: self.set_rescan_enabled(True))
+        self.drive_rescanned.connect(self.on_drive_rescanned)
         self.uninstall_done.connect(self.on_uninstall_done)
         self.drives_ready.connect(self.show_drives)
         return page
@@ -5755,12 +5751,46 @@ class Kernel(QWidget):
     def refresh_drives(self, force=True):
         self.storage_scanned = True
         self.scan_force = force
-        self.rescan_btn.setEnabled(False)
+        self.set_rescan_enabled(False)
 
         def work():
             self.drives_ready.emit(storage.drives())
             self.models_ready.emit(storage.drive_models())  # the disk's own model name, a moment later
         threading.Thread(target=work, daemon=True).start()
+
+    def set_rescan_enabled(self, on):
+        for info in self.drive_rows.values():
+            info["rescan"].setEnabled(on)
+
+    def rescan_drive(self, root):
+        """Scan just this drive again (and refresh its usage); the other drives keep their saved results."""
+        if root not in self.drive_rows:
+            return
+        self.set_rescan_enabled(False)  # one scan at a time
+
+        def work():
+            storage.lower_priority()
+            try:
+                res = storage.analyze(root)
+            except Exception:
+                res = {"root": [], "user": [], "categories": [], "apps": [], "failed": True}
+            self.drive_rescanned.emit(root, res)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_drive_rescanned(self, root, res):
+        info = self.drive_rows.get(root)
+        if info:
+            try:
+                total, _used, free = shutil.disk_usage(root)
+                info.update(total=total, free=free)
+            except OSError:
+                pass
+        self.show_usage(root, res)
+        if info:
+            self.update_drive_row(root)
+        if not res.get("failed"):
+            storage.save_cache(os.path.join(self.cfg.dir, "storage_cache.json"), self.drive_results)
+        self.set_rescan_enabled(True)
 
     def manage_drive(self, root):
         """Open Windows' own storage settings. Windows has no link to one drive's page, so the system drive
@@ -5802,9 +5832,10 @@ class Kernel(QWidget):
             self.storage_apps = {}
             self.update_drive_filter(items)
             for root, label, free, total in items:
-                # title: the volume label and letter; second line: the disk's name; right: bar with used-of-total under it
+                # title: the volume label and letter; second line: the disk's name; then the bar with used-of-total under it; buttons on the right
                 row = Row(f"{label} ({root[:2]})", self.drive_name(root))
                 row.text_col.setSpacing(4)
+                row.sub.setWordWrap(False)  # the whole disk name on one line
                 row.sub.setTextFormat(Qt.PlainText)
                 row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
                 bar = Bar()
@@ -5815,24 +5846,31 @@ class Kernel(QWidget):
                 usage.setObjectName("muted")
                 usage.setStyleSheet("font-size: 14px;")
                 usage.setFixedWidth(320)
-                meter = QWidget()  # the bar with its used-of-total line underneath
+                # the bar and its used-of-total line stack under the disk's name, in the same left-aligned column
+                meter = QWidget()
                 meter_lay = QVBoxLayout(meter)
-                meter_lay.setContentsMargins(0, 0, 0, 0)
+                meter_lay.setContentsMargins(0, 8, 0, 0)  # a little air between the disk's name and the bar
                 meter_lay.setSpacing(8)
                 meter_lay.addWidget(bar)
                 meter_lay.addWidget(usage)
-                row.right.addWidget(meter)
-                row.right.addSpacing(14)
+                row.text_col.addWidget(meter, 0, Qt.AlignLeft)
+                row.right.setSpacing(12)  # one gap between the two buttons
+                rescan = Button("Rescan")
+                rescan.setCursor(Qt.PointingHandCursor)
+                rescan.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
+                rescan.setEnabled(False)  # on once the first scan of the page has finished
+                rescan.clicked.connect(lambda _=False, r=root: self.rescan_drive(r))
+                row.right.addWidget(rescan)
                 manage = Button("Manage")
                 manage.setCursor(Qt.PointingHandCursor)
                 manage.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
                 manage.clicked.connect(lambda _=False, r=root: self.manage_drive(r))
                 row.right.addWidget(manage)
                 self.drive_box.addWidget(row)
-                self.drive_rows[root] = {"row": row, "bar": bar, "usage": usage,
+                self.drive_rows[root] = {"row": row, "bar": bar, "usage": usage, "rescan": rescan,
                                          "total": total, "free": free, "state": ""}
         cached = None if self.scan_force else storage.load_cache(
-            os.path.join(self.cfg.dir, "storage_cache.json"), roots)
+            os.path.join(self.cfg.dir, "storage_cache.json"), roots, max_age=CACHE_HOURS * 3600)
         for root, label, free, total in items:
             info = self.drive_rows[root]
             info.update(total=total, free=free)
@@ -5843,7 +5881,7 @@ class Kernel(QWidget):
             for root in roots:
                 self.apply_usage(root, cached[root])
             self.render_apps()
-            self.rescan_btn.setEnabled(True)
+            self.set_rescan_enabled(True)
             return
         self.render_apps()
         cache_path = os.path.join(self.cfg.dir, "storage_cache.json")
