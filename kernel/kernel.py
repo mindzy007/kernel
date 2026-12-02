@@ -54,9 +54,7 @@ BAND = 2  # rows blended per step when composing the progressive blur
 CACHE_MARGIN = 120  # rows of page content blurred above/below the title bar zone, so small scrolls need no re-blur
 ACCENTS = (("White", "#ffffff"), ("Blue", "#5b9cff"), ("Violet", "#a78bfa"), ("Pink", "#ff7ab8"),
            ("Green", "#4fd08a"), ("Amber", "#ffb454"), ("Red", "#ff6b6b"))
-CATEGORY_COLORS = {"Apps": "#bf5af2", "Games": "#30d158", "Documents & files": "#0a84ff",
-                   "System": "#64646a", "Other": "#9a9aa0"}
-FREE_COLOR = "#c8c8cd"  # free space: a soft off-white
+BAR_TRACK_COLOR = "#3a3a3f"  # the grey behind a white size bar (drives and apps)
 UI_SCALES = ((0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%"))
 UI_SCALE = 1.0  # the scale this run started with (set from the saved choice before the window is created)
 
@@ -870,6 +868,42 @@ class Bar(QWidget):
             g.setColorAt(1.0, QColor(255, 255, 255, 0))
             p.setBrush(QBrush(g))
             p.drawRect(QRectF(0, 0, w, h))
+
+class LabeledBar(Bar):
+    """A thick Bar with its text inside: dark text where the white fill is under it, light text where the
+    grey track is, so the label stays readable across the edge of the fill."""
+    PAD = 14
+
+    def __init__(self):
+        super().__init__()
+        self.label = ""
+        f = QFont(self.font())
+        f.setPixelSize(13)
+        f.setWeight(QFont.Medium)
+        self.setFont(f)
+
+    def setText(self, text):
+        self.label = text
+        self.update()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not self.label:
+            return
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setFont(self.font())
+        w, h = self.width(), self.height()
+        fill = w * max(0.0, min(self.value, 1.0))
+        box = QRectF(self.PAD, 0, w - self.PAD * 2, h)
+        flags = Qt.AlignVCenter | Qt.AlignLeft
+        p.setClipRect(QRectF(fill, 0, w - fill, h))
+        p.setPen(QColor(235, 235, 240))
+        p.drawText(box, flags, self.label)
+        p.setClipRect(QRectF(0, 0, fill, h))
+        p.setPen(QColor(20, 20, 22))
+        p.drawText(box, flags, self.label)
+
 
 class Toggle(QWidget):
     toggled = Signal(bool)
@@ -1771,344 +1805,11 @@ class LineDim:
             fx.setOpacity(1.0 - v)
 
 
-class DrivePanel(QWidget):
-    """Details for one drive. Left: the ring. Right: ONE list style used twice (by type, then largest items).
-    Every row reads dot | name | bar | size | share, and every bar and share is a fraction of the whole drive,
-    so rows from both lists compare directly. Hovering a ring segment highlights its rows in both lists."""
-
-    HINT = "Hover a group for details"
-    LEFT_W = 340  # width of the ring column; the drive line is elided to fit it
-    NAME_W, BAR_W, SIZE_W, PCT_W = 250, 120, 84, 46  # the same columns in every row
-    FREE_DOT = "#44444a"  # free space: the same faint grey as its ring segment
-    CATEGORIES_SHOWN = ("Apps", "Games", "Documents & files", "System", "Other")
-    MIN_OTHER = 100 * 1024 ** 2  # an Other smaller than this is noise: folded into System
-
-    def __init__(self):
-        super().__init__()
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(26, 22, 26, 22)
-        lay.setSpacing(36)
-        left = QVBoxLayout()
-        left.setSpacing(2)
-        self.pie = DensityChart()
-        self.pie.hovered.connect(self._hover)
-        self.caption = QLabel("")
-        self.caption.setAlignment(Qt.AlignCenter)
-        self.caption.setFixedWidth(self.LEFT_W)
-        cap_font = QFont(self.caption.font())
-        cap_font.setPixelSize(15)
-        cap_font.setWeight(QFont.Medium)
-        self.caption.setFont(cap_font)
-        self.detail = FadeText(self.LEFT_W, 20)
-        left.addWidget(self.pie, 0, Qt.AlignHCenter)
-        left.addWidget(self.caption, 0, Qt.AlignHCenter)
-        left.addWidget(self.detail, 0, Qt.AlignHCenter)
-        left.addStretch()
-        lay.addLayout(left)
-        self.right = QVBoxLayout()
-        self.right.setSpacing(16)
-        lay.addLayout(self.right, 1)
-        self.default_caption, self.total = "", 0
-        self.lines = []  # (row widget, dimmer) for every row in both lists
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 5))
-        p.drawRoundedRect(QRectF(self.rect()), 14, 14)
-
-    def _dim_lines(self, name):
-        """Fade every row except those of the hovered group (all full again when nothing is hovered)."""
-        for w, ov in self.lines:
-            anim = QVariantAnimation(w)
-            anim.setDuration(140)
-            anim.setStartValue(ov.amount)
-            anim.setEndValue(0.6 if name and w.cat != name else 0.0)
-            anim.valueChanged.connect(ov.set_amount)
-            w._anim = anim  # keep a reference so it is not garbage collected
-            anim.start()
-
-    def _hover(self, idx):
-        if idx < 0:
-            self._dim_lines(None)
-            self.detail.set_text(self.HINT, MUTED)
-            return
-        name, size, _ = self.pie.slices[idx]
-        self._dim_lines(name)
-        self.detail.set_text(f"{name}  \u00b7  {apps.human(size)}  \u00b7  {self._pct(size)}", "#a9a9a9")
-
-    def _pct(self, size):
-        v = size / self.total * 100 if self.total else 0
-        return "<1%" if 0 < v < 1 else f"{v:.0f}%"
-
-    def _heading(self, text):
-        h = QLabel(text)
-        h.setObjectName("muted")
-        h.setStyleSheet("font-size: 13px;")
-        return h
-
-    def _row(self, cat, color, name, size, path=None):
-        """The one row used everywhere: dot | name + bar (or a clickable path for folders) | size | share of drive."""
-        w = QWidget()
-        w.cat = cat
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(12)
-        dot = TintLabel("\u25cf", color)
-        dot.setStyleSheet("font-size: 13px;")
-        frac = size / self.total if self.total else 0
-        if path:  # a folder: its path as a clickable chip, no bar
-            nm = None
-            mid = PathChip(path, dark=True)
-            w.chip = mid
-            mid.clicked.connect(lambda d=path: os.startfile(d) if os.path.isdir(d) else None)
-        else:
-            nm = TintLabel(name, TEXT)
-            nm.setStyleSheet("font-size: 15px; font-weight: 500;")
-            nm.setFixedWidth(self.NAME_W)
-            nm.setText(QFontMetrics(nm.font()).elidedText(name, Qt.ElideRight, self.NAME_W))
-            mid = Bar()
-            mid.setFixedHeight(6)
-            mid.setFixedWidth(self.BAR_W)
-            mid.set_value(0.0)
-            mid.set_segments([(min(1.0, max(frac, 0.015)) if frac > 0 else 0.0, color)])
-        if path:
-            w.fx = type("Fade", (), {"setOpacity": staticmethod(lambda o, c=mid: c.set_dim(1.0 - o))})()
-        else:
-            w.fx = QGraphicsOpacityEffect(mid)
-            mid.setGraphicsEffect(w.fx)
-        sz = TintLabel(apps.human(size), TEXT)
-        sz.setStyleSheet("font-size: 15px; font-weight: 500;")
-        sz.setFixedWidth(self.SIZE_W)
-        sz.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        pc = TintLabel(self._pct(size), MUTED)
-        pc.setObjectName("muted")
-        pc.setStyleSheet("font-weight: 500;")
-        pc.setFixedWidth(self.PCT_W)
-        pc.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        w.parts = ([] if path else [(dot, QColor(color))]) + ([(nm, QColor(TEXT))] if nm else []) + [(sz, QColor(TEXT)), (pc, QColor(MUTED))]
-        if not path:
-            h.addWidget(dot)
-        if nm:
-            h.addWidget(nm)
-        h.addWidget(mid)
-        h.addStretch()
-        h.addWidget(sz)
-        h.addWidget(pc)
-        self.lines.append((w, LineDim(w)))
-        return w
-
-    def _clean(self, categories, used):
-        """Every category, always, in the same order, adding up to exactly `used` (empty ones are 0)."""
-        cats = {n: s for n, s in categories if s > 0} or {"Other": used}
-        key = "System" if "System" in cats else "Other"
-        cats[key] = cats.get(key, 0) + (used - sum(cats.values()))  # scan was older/newer than the live figure
-        if cats[key] < 0:
-            rest = sum(cats.values()) - cats[key]
-            cats = {n: s * used / (rest or 1) for n, s in cats.items() if n != key}
-        if cats.get("Other", 0) < self.MIN_OTHER and "System" in cats:
-            cats["System"] += cats.pop("Other", 0)  # a few KB of "Other" is noise
-        return [(n, max(0, cats.get(n, 0))) for n in self.CATEGORIES_SHOWN]
-
-    def set_data(self, total, free, categories, folders, scanning=False, name=""):
-        used = max(0, total - free)
-        self.total = total
-        cap = drive_capacity(total)
-        squeezed = lambda t: t.replace(" ", "").lower()
-        # the model name often already says "2TB": don't repeat it
-        line = name if (name and squeezed(cap) in squeezed(name)) else (f"{name}  \u00b7  {cap}" if name else cap)
-        self.caption.setText(QFontMetrics(self.caption.font()).elidedText(line, Qt.ElideRight, self.LEFT_W - 8))
-        self.detail.set_text("Scanning..." if scanning else self.HINT, MUTED)
-        cats = self._clean(categories, used)
-        slices = [(n, s, CATEGORY_COLORS.get(n, CATEGORY_COLORS["Other"])) for n, s in cats]
-        self.pie.set_slices(slices + [("Free", free, FREE_COLOR)])
-        self.pie.set_center(used, total)
-        _clear_layout(self.right)
-        self.lines = []
-        if True:
-            self.right.addWidget(self._heading("Breakdown"))
-            col = QVBoxLayout()
-            col.setSpacing(9)
-            for n, s, color in slices:
-                col.addWidget(self._row(n, color, n, s))
-            col.addWidget(self._row("Free", self.FREE_DOT, "Free", free))
-            self.right.addLayout(col)
-        folders = [f for f in folders if f[2] and f[1] > 0][:5]  # folders only, with their full path
-        if folders:
-            self.right.addWidget(self._heading("Largest folders"))
-            col = QVBoxLayout()
-            col.setSpacing(9)
-            rows = []
-            for path, size, _ in folders:
-                path = path.rstrip("\\") or path
-                cat = storage._top_category(os.path.basename(path))
-                rows.append(self._row(cat, CATEGORY_COLORS[cat], path, size, path))
-                col.addWidget(rows[-1])
-            width = max(r.chip.natural_width() for r in rows)  # full paths, every chip the same width
-            for r in rows:
-                r.chip.set_wanted_width(width)
-            self.right.addLayout(col)
-        self.right.addStretch()
-
-
-class DriveRow(Row):
-    """Drive line that opens its detail panel when clicked."""
-    clicked = Signal()
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.clicked.emit()
-        super().mouseReleaseEvent(e)
-
-
 def bezier_curve(x1, y1, x2, y2):
     """CSS-style cubic-bezier easing, e.g. bezier_curve(0.32, 0.72, 0, 1) is the soft iOS 'ease out'."""
     c = QEasingCurve(QEasingCurve.BezierSpline)
     c.addCubicBezierSegment(QPointF(x1, y1), QPointF(x2, y2), QPointF(1, 1))
     return c
-
-
-class RevealBox(QWidget):
-    """Clips a child that always keeps its full size, so opening/closing only reveals it (no reflow)."""
-    TOP, BOTTOM = 4, 10
-
-    def __init__(self, child):
-        super().__init__()
-        self.child = child
-        child.setParent(self)
-        self.setFixedHeight(0)
-        self.hide()
-        self._full = 0
-
-    def full_height(self):
-        """Height of the fully open panel. Measured once per open/content change, never per frame."""
-        self.child.layout().activate()
-        self._full = self.child.sizeHint().height() + self.TOP + self.BOTTOM
-        return self._full
-
-    def resizeEvent(self, e):
-        self.layout_child()
-
-    def layout_child(self):
-        full = self._full or self.full_height()
-        self.child.setGeometry(0, self.TOP, self.width(), full - self.TOP - self.BOTTOM)  # fixed: only revealed
-
-
-class DriveItem(QWidget):
-    """A drive row with a detail panel that slides open beneath it."""
-
-    holders, owned = 0, False  # animations currently pausing the title bar / pill blur grabs
-
-    def __init__(self, row):
-        super().__init__()
-        self.row, self.is_open, self.holding, self.locked = row, False, False, False
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        lay.addWidget(row)
-        self.panel = DrivePanel()
-        self.wrap = RevealBox(self.panel)
-        lay.addWidget(self.wrap)
-        self.chevron = ChevronIcon()
-        row.right.addWidget(self.chevron)
-        row.setCursor(Qt.PointingHandCursor)
-        row.clicked.connect(self.toggle)
-        self.anim = QVariantAnimation(self)
-        self.anim.valueChanged.connect(self._step)
-        self.anim.finished.connect(self._done)
-
-    def _step(self, v):
-        """One frame of the slide. Qt normally re-lays the page out a moment after a size change, so for a
-        frame or two this drive's row was handed the slack and stretched (its text jumped around).
-        Flushing the pending layout requests now keeps every row exactly where it belongs each frame."""
-        self.wrap.setFixedHeight(int(v))
-        for _ in range(2):
-            QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
-
-    def set_data(self, *args, **kw):
-        """Remember the latest numbers; the panel (about forty widgets) is only built when it is shown,
-        so loading the page and finishing scans no longer pay for panels nobody opened."""
-        self._args, self._kw, self._dirty = args, kw, True
-        if self.is_open:
-            self._apply()
-
-    def _apply(self):
-        if getattr(self, "_dirty", False):
-            self._dirty = False
-            self.panel.set_data(*self._args, **self._kw)
-
-    def sync(self):
-        """Panel content changed (scan finished): keep an open panel sized to it."""
-        if self.is_open and self.anim.state() != QVariantAnimation.Running:
-            self.wrap.setFixedHeight(self.wrap.full_height())
-            self.wrap.layout_child()
-
-    def hold_blur(self, on):
-        """The title bar and floating pill re-grab and re-blur the whole page whenever it changes or scrolls.
-        Doing that on every frame of the slide made it stutter and the content shimmer, so it pauses
-        (the same switch window drags use) and refreshes once when the slide ends."""
-        if on == self.holding:
-            return
-        self.holding = on
-        DriveItem.holders += 1 if on else -1
-        if on and DriveItem.holders == 1 and not WindowState.moving:
-            WindowState.moving = DriveItem.owned = True
-        elif not on and DriveItem.holders == 0 and DriveItem.owned:
-            WindowState.moving = DriveItem.owned = False
-            win = self.window()
-            if hasattr(win, "titlebar"):
-                win.titlebar.schedule()
-            if hasattr(win, "refresh_pill_backdrop"):
-                win.refresh_pill_backdrop()
-
-    def toggle(self):
-        if not self.locked:
-            self.set_open(not self.is_open)
-
-    def set_locked(self, locked):
-        """A drive that is still being scanned has nothing to show yet: not clickable until it finishes."""
-        if locked == self.locked:
-            return
-        self.locked = locked
-        if locked:
-            self.set_open(False)
-        self.row.setCursor(Qt.ArrowCursor if locked else Qt.PointingHandCursor)
-        self.chevron.set_dim(locked)
-
-    def set_open(self, on):
-        if on == self.is_open:
-            return
-        self.is_open = on
-        if on:
-            self._apply()
-        if on:  # one drive open at a time
-            parent = self.parentWidget()
-            for other in (parent.findChildren(DriveItem) if parent else []):
-                if other is not self and other.is_open:
-                    other.set_open(False)
-        self.chevron.set_open(on)
-        self.hold_blur(True)
-        self.anim.stop()
-        start = self.wrap.height() if self.wrap.isVisible() else 0
-        end = 0
-        if on:
-            self.wrap.show()
-            end = self.wrap.full_height()
-            self.panel.pie.hide_slices()
-            # let the slide get going before the pie starts drawing, so the two never compete for frames
-            QTimer.singleShot(160, lambda: self.panel.pie.replay() if self.is_open else None)
-        # soft iOS-style curve: quick first movement, long gentle landing
-        self.anim.setEasingCurve(bezier_curve(0.32, 0.72, 0.0, 1.0) if on else bezier_curve(0.4, 0.0, 0.2, 1.0))
-        self.anim.setDuration(560 if on else 380)
-        self.anim.setStartValue(start)
-        self.anim.setEndValue(end)
-        self.anim.start()
-
-    def _done(self):
-        if not self.is_open:
-            self.wrap.hide()
-        self.hold_blur(False)
 
 
 METRIC_TIPS = {
@@ -6084,22 +5785,34 @@ class Kernel(QWidget):
             self.models_ready.emit(storage.drive_models())  # the disk's own model name, a moment later
         threading.Thread(target=work, daemon=True).start()
 
+    def manage_drive(self, root):
+        """Open Windows' own storage settings. Windows has no link to one drive's page, so the system drive
+        goes to Storage (which breaks C: down) and other drives to Disks & volumes (Windows 11), where each
+        drive is a click away; older builds without that page get Storage."""
+        system = os.environ.get("SystemDrive", "C:").upper()
+        page = "storagesense"
+        if root[:2].upper() != system and sys.getwindowsversion().build >= 22000:
+            page = "disksandvolumes"
+        try:
+            os.startfile(f"ms-settings:{page}")
+        except OSError:
+            pass
+
     def drive_name(self, root):
         """The disk's own name as Windows reports it (read at run time), or a plain description if it won't say."""
         return self.drive_models.get(root) or storage.drive_kind(root)
 
     def update_drive_row(self, root):
-        """Refresh the text on a drive's row: disk name, usage line (with scan status) and percentage used."""
+        """Refresh a drive's row: disk name, used-of-total, percentage used and the bar."""
         info = self.drive_rows.get(root)
         if not info:
             return
         total, free = info["total"], info["free"]
         used = max(0, total - free)
         info["row"].sub.setText(self.drive_name(root))
-        text = f"{apps.human(used)} used · {apps.human(free)} free of {apps.human(total)}"
-        note = {"scanning": "Scanning…", "skipped": "Not scanned", "failed": "Scan failed"}.get(info["state"])
-        info["usage"].setText(f"{text} · {note}" if note else text)
+        info["usage"].setText(f"{apps.human(used)} of {apps.human(total)}")
         info["pct"].setText(f"{round(used / total * 100) if total else 0}%")
+        info["bar"].set_value(total_fraction(total, free))
 
     def show_drives(self, items):
         roots = [i[0] for i in items]
@@ -6112,40 +5825,38 @@ class Kernel(QWidget):
             self.storage_apps = {}
             self.update_drive_filter(items)
             for root, label, free, total in items:
-                # title: the volume label and letter; second line: the disk's name; third line: usage
-                row = DriveRow(f"{label} ({root[:2]})", self.drive_name(root))
+                # title: the volume label and letter; second line: the disk's name; right: bar with used-of-total inside
+                row = Row(f"{label} ({root[:2]})", self.drive_name(root))
                 row.text_col.setSpacing(4)
                 row.sub.setTextFormat(Qt.PlainText)
                 row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
-                usage = QLabel("")
-                usage.setObjectName("muted")
-                row.text_col.addWidget(usage)
-                bar = Bar()
-                bar.setFixedHeight(10)
-                bar.setFixedWidth(240)
+                bar = LabeledBar()
+                bar.setFixedHeight(28)
+                bar.setFixedWidth(320)
+                bar.track_color = BAR_TRACK_COLOR
                 row.right.addWidget(bar)
                 pct = QLabel("")
                 pct.setStyleSheet("font-size: 15px; font-weight: 500;")
                 pct.setFixedWidth(44)
                 pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 row.right.addWidget(pct)
-                item = DriveItem(row)
-                self.drive_box.addWidget(item)
-                self.drive_rows[root] = {"row": row, "item": item, "bar": bar, "usage": usage, "pct": pct,
+                row.right.addSpacing(14)
+                manage = Button("Manage")
+                manage.setCursor(Qt.PointingHandCursor)
+                manage.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
+                manage.clicked.connect(lambda _=False, r=root: self.manage_drive(r))
+                row.right.addWidget(manage)
+                self.drive_box.addWidget(row)
+                self.drive_rows[root] = {"row": row, "bar": bar, "usage": bar, "pct": pct,  # the bar carries the used-of-total text
                                          "total": total, "free": free, "state": ""}
         cached = None if self.scan_force else storage.load_cache(
             os.path.join(self.cfg.dir, "storage_cache.json"), roots)
         for root, label, free, total in items:
             info = self.drive_rows[root]
             info.update(total=total, free=free)
-            if not info["bar"].segments:
-                info["bar"].set_value(total_fraction(total, free))
             if not cached:
                 info["state"] = "scanning"
-                info["item"].set_locked(True)  # scanning: nothing to open yet
-                info["bar"].set_scanning(True)
             self.update_drive_row(root)
-            self.refresh_panel(root)
         if cached:  # fresh saved results: no scan at all
             for root in roots:
                 self.apply_usage(root, cached[root])
@@ -6184,20 +5895,6 @@ class Kernel(QWidget):
                 storage.save_cache(cache_path, results)
             self.scan_finished.emit()
         threading.Thread(target=work, daemon=True).start()
-
-    def show_drive_breakdown(self, root, categories):
-        """Colour the drive's usage bar by category (one plain 'used' fill when there is no breakdown)."""
-        info = self.drive_rows.get(root)
-        if not info:
-            return
-        info["bar"].set_scanning(False)
-        total = info["total"] or 1
-        info["bar"].track_color = FREE_COLOR
-        if categories:
-            segments = [(size / total, CATEGORY_COLORS[name]) for name, size in categories]
-        else:
-            segments = [(max(0, info["total"] - info["free"]) / total, CATEGORY_COLORS["Other"])]
-        info["bar"].set_segments(segments)
 
     def kernel_record(self, app):
         """(pkg id, record) when this installed app is one Kernel installed, else None."""
@@ -6259,29 +5956,14 @@ class Kernel(QWidget):
         self.drive_models = models
         for root in self.drive_rows:
             self.update_drive_row(root)
-            self.refresh_panel(root)
-
-    def refresh_panel(self, root):
-        info = self.drive_rows.get(root)
-        if not info:
-            return
-        res = self.drive_results.get(root)
-        info["item"].set_data(info["total"], info["free"],
-                              res.get("categories", []) if res else [],
-                              res.get("root", []) if res else [],
-                              scanning=res is None, name=self.drive_name(root))
-        QTimer.singleShot(0, info["item"].sync)
 
     def apply_usage(self, root, res):
         self.drive_results[root] = res
         info = self.drive_rows.get(root)
         if info:
-            info["item"].set_locked(False)
             info["state"] = "skipped" if res.get("skipped") else ("failed" if res.get("failed") else "done")
             self.update_drive_row(root)
-        self.show_drive_breakdown(root, res.get("categories", []))
         self.storage_apps[root] = res.get("apps", [])
-        self.refresh_panel(root)
 
     def show_usage(self, root, res):
         self.apply_usage(root, res)
@@ -6303,15 +5985,13 @@ class Kernel(QWidget):
             link.clicked.connect(lambda path=loc: os.startfile(path))
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
             row.chip = link
-        accent, text = {"Game": ((48, 209, 88), (90, 225, 125)),
-                        "App": ((191, 90, 242), (214, 140, 255)),
-                        "Store app": ((255, 159, 10), (255, 190, 80))}[kind]
-        row.title_row.insertWidget(1, PillLabel(kind, accent, text))
+        row.title_row.insertWidget(1, PillLabel(kind, (160, 160, 166), (190, 190, 196)))  # one grey badge for every kind
         bar = Bar()
         bar.setFixedHeight(8)
         bar.setFixedWidth(140)
+        bar.track_color = BAR_TRACK_COLOR
         bar.set_value(0.0)  # grows from empty to its share of the biggest app
-        bar.set_segments([(max(app["size"] / top, 0.03), "#%02x%02x%02x" % accent)])
+        bar.set_segments([(max(app["size"] / top, 0.03), "#ffffff")])
         sz = QLabel(apps.human(app["size"]))
         sz.setStyleSheet("font-size: 15px;")
         sz.setFixedWidth(70)
