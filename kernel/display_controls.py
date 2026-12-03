@@ -286,8 +286,8 @@ def _edid_model(edid):
 def _monitor_model(adapter_name):
     """Model name (e.g. 'LG ULTRAGEAR') of the monitor on a display adapter, read from its EDID."""
     import winreg
-    for monitor in _enum_display_devices(adapter_name, 1):  # 1 = EDD_GET_DEVICE_INTERFACE_NAME
-        parts = monitor.device_id.split("#")  # \?\DISPLAY#<hardware id>#<instance>#{guid}
+    for monitor in _enum_display_devices(adapter_name, 1):
+        parts = monitor.device_id.split("#")
         if len(parts) >= 3:
             path = rf"SYSTEM\CurrentControlSet\Enum\DISPLAY\{parts[1]}\{parts[2]}\Device Parameters"
             try:

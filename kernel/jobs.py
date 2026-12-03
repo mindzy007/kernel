@@ -8,7 +8,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal
 
-NOWIN = 0x08000000  # CREATE_NO_WINDOW
+NOWIN = 0x08000000
 ACTIVE = ("queued", "running")
 
 
@@ -19,8 +19,8 @@ class Job(QObject):
         super().__init__()
         self.name, self.kind, self.key, self.domain = name, kind, key, domain
         self.fn, self.hidden = fn, hidden
-        self.state = "queued"  # queued running done failed cancelled
-        self.progress = -1.0   # -1 means indeterminate
+        self.state = "queued"
+        self.progress = -1.0
         self.message = "Queued"
         self.done_msg = "Completed"
         self.fail_msg = "Failed"

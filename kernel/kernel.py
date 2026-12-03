@@ -31,32 +31,32 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-sys.dont_write_bytecode = True  # no __pycache__ folders, however the app is launched
+sys.dont_write_bytecode = True
 import apps
 import display_controls
 import specs
 import storage
 from version import VERSION
-UPDATE_REPO = "mindzy007/kernel"  # app updates are read from github.com/mindzy007/kernel/releases
+UPDATE_REPO = "mindzy007/kernel"
 from jobs import ACTIVE, Job, JobManager
 from tweaks import TASKS, ONE_SHOT, IRREVERSIBLE, ALWAYS_APPLY, is_active, revert_tweak, stop_running_tools, use_log
 
-ISSUES_URL = f"https://github.com/{UPDATE_REPO}/issues/new"  # bug reports open a pre-filled GitHub issue
+ISSUES_URL = f"https://github.com/{UPDATE_REPO}/issues/new"
 DONATE_URL = "https://ko-fi.com/mindzy"
 BUG_HINT = "A free GitHub account is needed to submit."
-SIDEBAR_BG = "#070707"  # a touch darker than BG: the sidebar is told apart by tone, not by a line
+SIDEBAR_BG = "#070707"
 BG, BORDER, TEXT, MUTED = "#0a0a0a", "#1a1a1a", "#ffffff", "#7a7a7a"
 ROW_ACTION_BUTTON_WIDTH = 96
-CUSTOM_TITLEBAR = True  # False = back to the normal Windows title bar
+CUSTOM_TITLEBAR = True
 TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3, 2, 0, 56
-TINT = 140  # darkness (0-255) of the title bar blur (frosted glass: lighter than a solid dark bar)
-BAND = 2  # rows blended per step when composing the progressive blur
-CACHE_MARGIN = 120  # rows of page content blurred above/below the title bar zone, so small scrolls need no re-blur
+TINT = 140
+BAND = 2
+CACHE_MARGIN = 120
 ACCENTS = (("White", "#ffffff"), ("Blue", "#5b9cff"), ("Violet", "#a78bfa"), ("Pink", "#ff7ab8"),
            ("Green", "#4fd08a"), ("Amber", "#ffb454"), ("Red", "#ff6b6b"))
-BAR_TRACK_COLOR = "#26262a"  # the dark grey behind a white size bar (drives and apps)
+BAR_TRACK_COLOR = "#26262a"
 UI_SCALES = ((0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%"))
-UI_SCALE = 1.0  # the scale this run started with (set from the saved choice before the window is created)
+UI_SCALE = 1.0
 
 QSS = f"""
 * {{ font-family: 'Segoe UI Variable Text', 'Segoe UI'; color: {TEXT}; }}
@@ -187,8 +187,8 @@ def glyph_icon(ch, size=20, on_color=TEXT):
     return icon
 
 
-CACHE_HOURS = 24  # saved drive scans are reused this long before the page scans again by itself
-TB_FROM = 10 * 1024 ** 4  # a drive this big (10 TB) is shown in TB; smaller ones in GB
+CACHE_HOURS = 24
+TB_FROM = 10 * 1024 ** 4
 
 
 def drive_size(n, ref=None):
@@ -224,12 +224,12 @@ class Config:
         self.cpu_temp_mode = "average"
         self.caption_style = "windows"
         self.accent = ACCENTS[0][1]
-        self.ui_scale = 1.0  # applied at the next start: Qt reads the scale factor before any window exists
-        self.kernel_installs = {}  # pkg id -> {"name": catalog name, "display": [Windows DisplayNames it added]}
+        self.ui_scale = 1.0
+        self.kernel_installs = {}
         self.nvidia_displays = {}
         self.legacy_display = None
         self.win_size = None
-        self.bug_times = []  # when bug reports were sent, so the daily limit survives restarts
+        self.bug_times = []
         self.download_dir = os.path.join(os.path.expanduser("~"), "Downloads", "kernel")
         self.load(self.path)
 
@@ -298,8 +298,6 @@ class Config:
             return False
 
 
-# ---------- small widgets ----------
-
 def lerp(a, b, t):
     return a + (b - a) * t
 
@@ -308,7 +306,7 @@ def draw_spotlight(p, path, rect, center, strength, radius, alpha):
     """Hover highlight: a soft white wash over the whole shape (clipped to `path`), faded by `strength` (0..1).
     Buttons, the closed dropdown and the dropdown rows all use this so they share one highlight look.
     `center` and `radius` are unused now (the old cursor-following glow) and kept so callers stay as they are."""
-    a = alpha * strength * 0.7  # flat fill: a bit under the old glow's peak so the whole area isn't brighter than before
+    a = alpha * strength * 0.7
     if a < 0.05:
         return
     c = QColor(255, 255, 255)
@@ -319,7 +317,7 @@ def draw_spotlight(p, path, rect, center, strength, radius, alpha):
     p.restore()
 
 
-BUTTON_GLOW, DROPDOWN_GLOW = 17, 14  # peak glow alpha; the dropdown stays a step dimmer than buttons
+BUTTON_GLOW, DROPDOWN_GLOW = 17, 14
 
 
 class AnimButton(QPushButton):
@@ -422,7 +420,7 @@ class LogView(QTextEdit):
 
     def appendPlainText(self, text):
         bar = self.verticalScrollBar()
-        follow = bar.value() >= bar.maximum() - 4  # only keep following the newest line if you were at the bottom
+        follow = bar.value() >= bar.maximum() - 4
         cursor = QTextCursor(self.document())
         cursor.movePosition(QTextCursor.End)
         if not self.document().isEmpty():
@@ -573,7 +571,7 @@ class Button(AnimButton):
             else:
                 p.fillPath(path, QColor(*(int(c) for c in base)))
             if on and not lit:
-                inner = QPainterPath()  # inside the 1px border, so the stroke itself never changes
+                inner = QPainterPath()
                 inner.addRoundedRect(r.adjusted(1, 1, -1, -1), k["r"] - 1, k["r"] - 1)
                 self.spotlight(p, inner, 95, BUTTON_GLOW)
             edge = QPainterPath()
@@ -624,7 +622,6 @@ class NavButton(AnimButton):
 
     sel = Property(float, get_sel, set_sel)
 
-    # quicker, cursor-independent hover: the fill appears right away and fades out gently
     def enterEvent(self, e):
         self.go(self.a_hover, 1.0, 140, QEasingCurve.OutCubic)
         QPushButton.enterEvent(self, e)
@@ -643,7 +640,7 @@ class NavButton(AnimButton):
         r = QRectF(self.rect())
         path = QPainterPath()
         path.addRoundedRect(r, 10, 10)
-        fade = h * (1 - s)  # hover shows only on items that are not selected (the sidebar draws the selected one)
+        fade = h * (1 - s)
         if fade > 0.01:
             p.fillPath(path, QColor(255, 255, 255, int(9 * fade)))
         t = max(s, h * 0.75)
@@ -695,7 +692,7 @@ class SmoothScroller(QObject):
         now = time.monotonic()
         dt = min(now - self.last, 0.05)
         self.last = now
-        if abs(self.bar.value() - round(self.pos)) > 2:  # scrollbar was dragged meanwhile
+        if abs(self.bar.value() - round(self.pos)) > 2:
             self.timer.stop()
             return
         d = self.target - self.pos
@@ -714,10 +711,8 @@ class AppIcon(QWidget):
         self.setFixedSize(size, size)
 
     def set_image(self, img):
-        # shrink big logos in one smooth step to the exact pixel size they are drawn at (screen scale included);
-        # letting the painter squash a 256px icon into 20px in one go is what made them look rough
         dpr = self.devicePixelRatioF()
-        side = max(1, round((self.width() - 12) * dpr))  # every logo gets the same box, so sizes stay uniform
+        side = max(1, round((self.width() - 12) * dpr))
         if max(img.width(), img.height()) > side:
             img = img.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.img = QPixmap.fromImage(img)
@@ -730,7 +725,6 @@ class AppIcon(QWidget):
         r = QRectF(self.rect())
         path = QPainterPath()
         path.addRoundedRect(r, 9, 9)
-        # every icon sits on the same macOS-style tile: one soft grey gradient with a faint top light
         grad = QLinearGradient(0, r.top(), 0, r.bottom())
         grad.setColorAt(0.0, QColor(96, 96, 100))
         grad.setColorAt(1.0, QColor(58, 58, 62))
@@ -747,7 +741,6 @@ class AppIcon(QWidget):
                                         target.center().y() - logical.height() / 2), logical),
                          self.img, QRectF(self.img.rect()))
         else:
-            # no logo: a single white letter on the tile
             p.setPen(QColor(255, 255, 255, 235))
             f = p.font()
             f.setWeight(QFont.Medium)
@@ -852,13 +845,12 @@ class Bar(QWidget):
         p.fillPath(track, QColor(self.track_color))
         p.setClipPath(track)
         p.setPen(Qt.NoPen)
-        p.setOpacity(1.0 - 0.5 * self._scan)  # while scanning the fill dims a little, so the sweep below shows on it
+        p.setOpacity(1.0 - 0.5 * self._scan)
         if self._order:
             x = 0.0
             shown = [(c, w * f) for c, f in self.current().items() if w * f > 0.5]
             for n, (color, seg) in enumerate(shown):
                 p.setBrush(QColor(color))
-                # segments touch: each one runs 1px under its neighbour, so no sliver of track shows between them
                 p.drawRect(QRectF(x, 0, seg + (1 if n < len(shown) - 1 else 0), h))
                 x += seg
             x = sum(seg for _, seg in shown)
@@ -941,13 +933,11 @@ class Toggle(QWidget):
         p.drawEllipse(QRectF(3 + 20 * t, 3, 20, 20))
 
 
-# ---------- rows ----------
-
 class WindowState:
     """Set while the window is being dragged or resized: heavy background work (blur grabs, typing
     animation) pauses so the move stays smooth and the UI doesn't twitch."""
-    moving = False  # a drag or resize is in progress
-    dragging = False  # ...and it is a plain title-bar drag (a move, not a resize)
+    moving = False
+    dragging = False
 
 
 class WINDOWPOS(ctypes.Structure):
@@ -958,7 +948,7 @@ class WINDOWPOS(ctypes.Structure):
 class HoverFrame(QFrame):
     """Row background that fades in on hover. Only one frame is lit at a time, and a watcher clears the
     highlight if the pointer left without the leave event arriving (the downloads panel does that)."""
-    HOVER_LEVEL = 8  # brightness (0-255) of the hovered background
+    HOVER_LEVEL = 8
     active = None
     watch = None
 
@@ -1000,7 +990,7 @@ class HoverFrame(QFrame):
     def enterEvent(self, e):
         prev = HoverFrame.active
         if prev is not None and prev is not self and isValid(prev):
-            prev.fade(0.0, 200)  # hand the highlight over: never two lit rows
+            prev.fade(0.0, 200)
         HoverFrame.active = self
         if HoverFrame.watch is None:
             HoverFrame.watch = QTimer()
@@ -1022,8 +1012,6 @@ class HoverFrame(QFrame):
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
-            # translucent white, so the fade-out blends smoothly into whatever is behind the row and
-            # never passes through a gray that is darker than the panel (that looked like a lingering box)
             p.setBrush(QColor(255, 255, 255, int(self.HOVER_LEVEL * self._h)))
             p.drawRoundedRect(self.rect(), 14, 14)
             p.end()
@@ -1098,8 +1086,6 @@ class SpecRow(HoverFrame):
         QTimer.singleShot(1200, restore)
 
 
-# Fixed gap between a row's text and its buttons; the text column takes whatever width is left,
-# so the gap stays the same at every window size.
 ROW_TEXT_GAP = 150
 
 
@@ -1121,7 +1107,7 @@ class PillLabel(QWidget):
         f.setWeight(QFont.Normal)
         self.setFont(f)
         fm = QFontMetrics(f)
-        self.setFixedSize(fm.horizontalAdvance(text) + 22, fm.height() + 2 * vpad)  # vpad: space above and below the text
+        self.setFixedSize(fm.horizontalAdvance(text) + 22, fm.height() + 2 * vpad)
         self.setAttribute(Qt.WA_TranslucentBackground)
 
     def paintEvent(self, _):
@@ -1134,15 +1120,10 @@ class PillLabel(QWidget):
         p.drawRoundedRect(r, rad, rad)
         p.setPen(QColor(*self.text_rgb))
         fm = QFontMetricsF(self.font())
-        # horizontally: centre the ink of this exact text (not its advance, which includes side bearings).
-        # vertically: centre cap height to baseline, the same for every badge, so a descender ("y", "g") never
-        # pushes the text up and badges with different text sit at the same height
         ink = fm.tightBoundingRect(self.text)
         x = (self.width() - ink.width()) / 2 - ink.left()
         cap = fm.tightBoundingRect("H")
         baseline = self.height() / 2 - cap.top() / 2
-        # land the baseline (and the left edge) on a whole device pixel: a fractional one gets anti-aliased across
-        # two pixel rows, so the same badge looked a pixel higher or lower depending on where it was placed
         dpr = self.devicePixelRatioF()
         baseline = round(baseline * dpr) / dpr
         x = round(x * dpr) / dpr
@@ -1157,17 +1138,16 @@ class PathChip(QWidget):
     def __init__(self, path, dark=False):
         super().__init__()
         self.path, self._hover, self._dim = path, 0.0, 0.0
-        # dark: a fainter fill and border, for chips that sit straight on the page background
         self.fill_a, self.edge_a = (6, 10) if dark else (14, 14)
         f = QFont(self.font())
         f.setPixelSize(13)
         self.setFont(f)
         bold = QFont(f)
         bold.setWeight(QFont.Medium)
-        self.bold, self.label = bold, ""  # just the path; clicking opens it in Explorer
+        self.bold, self.label = bold, ""
         self.label_w = QFontMetrics(bold).horizontalAdvance(self.label)
         self.setFixedHeight(self.H)
-        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)  # hugs the path; only shrinks when the row is too narrow
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Open in Explorer")
         self.anim = QVariantAnimation(self)
@@ -1191,8 +1171,6 @@ class PathChip(QWidget):
 
     @property
     def fm(self):
-        # Measured live: the app stylesheet swaps the font family when the widget is polished, so metrics
-        # taken in __init__ were for a different font than the one painted (the cause of the extra right gap).
         self.ensurePolished()
         return QFontMetrics(self.font())
 
@@ -1208,14 +1186,13 @@ class PathChip(QWidget):
     def set_wanted_width(self, w):
         """Ask for this width (the longest path among the chips). It only shrinks, and so cuts a path
         with '...', when its row has no room for that much."""
-        self._want = 0  # each chip hugs its own full path; no shared width
+        self._want = 0
         self.updateGeometry()
 
     def sizeHint(self):
         return QSize(max(self.natural_width(), getattr(self, "_want", 0)), self.H)
 
     def minimumSizeHint(self):
-        # never wider than the chip's own text: a fixed floor here is what padded short paths on the right
         return QSize(min(self.natural_width(), self.PAD * 2 + 80), self.H)
 
     def enterEvent(self, e):
@@ -1237,8 +1214,6 @@ class PathChip(QWidget):
         room = self.width() - self.PAD * 2
         text = fm.elidedText(self.path, Qt.ElideMiddle, max(room, 0))
         tw = fm.horizontalAdvance(text)
-        # The box is drawn exactly as wide as the text it holds plus equal padding, so a path that had to be
-        # cut with '...' (which rarely fills the room to the pixel) can't leave a gap on the right.
         box_w = min(self.width(), self.PAD * 2 + tw)
         r = QRectF(0, 0, box_w, self.height()).adjusted(0.5, 0.5, -0.5, -0.5)
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + 12 * h)))
@@ -1283,7 +1258,7 @@ class Row(HoverFrame):
         than a plain row's); cap=True squeezes it down to the title line's height instead."""
         if cap:
             badge.setFixedHeight(min(badge.height(), self.title_label.sizeHint().height()))
-        self.title_label.setMaximumWidth(self.title_adv + 3)  # hug the title text: the gap is then just the spacing
+        self.title_label.setMaximumWidth(self.title_adv + 3)
         self.title_row.insertWidget(1, badge, 0, Qt.AlignVCenter)
 
     def __init__(self, title, subtitle="", icon=None, right_margin=16):
@@ -1302,8 +1277,6 @@ class Row(HoverFrame):
         t = QLabel(title)
         t.setStyleSheet("font-size: 15px; font-weight: 500;")
         t.setWordWrap(True)
-        # a word-wrapped label shrinks to a narrow column inside a box layout and breaks titles early;
-        # reserve the title's full single-line width (capped, so narrow windows still wrap it)
         title_font = QFont(t.font())
         title_font.setPixelSize(15)
         title_font.setWeight(QFont.Medium)
@@ -1335,15 +1308,15 @@ class DensityChart(QWidget):
     category is just a flat line. Free space is one faint wide curve behind them. Curves rise when the panel
     opens; hovering one lifts it and fades the others. The used total sits above."""
     hovered = Signal(int)
-    PAD, TOP, BASE = 18, 84, 22  # side margin, top of the plot, space under the baseline
+    PAD, TOP, BASE = 18, 84, 22
 
     def __init__(self):
         super().__init__()
         self.setFixedSize(300, 240)
         self.setMouseTracking(True)
-        self.slices = []  # (name, bytes, "#rrggbb"); "Free" last
-        self.center = None  # (used, total)
-        self.curves = {}  # slice index -> (centre x, sigma, relative height 0..1)
+        self.slices = []
+        self.center = None
+        self.curves = {}
         self._sweep, self.hover, self.pops = 1.0, -1, []
         self.sweep_anim = QVariantAnimation(self)
         self.sweep_anim.setDuration(1100)
@@ -1406,7 +1379,7 @@ class DensityChart(QWidget):
                 continue
             share = size / total
             sigma = (x1 - x0) * (0.05 + 0.09 * math.sqrt(share))
-            raw[i] = ((x0 + (n + 0.5) / len(used) * (x1 - x0)), sigma, share / sigma)  # area = share
+            raw[i] = ((x0 + (n + 0.5) / len(used) * (x1 - x0)), sigma, share / sigma)
         peak = max((h for _, _, h in raw.values()), default=1.0)
         self.curves = {i: (mu, sg, h / peak) for i, (mu, sg, h) in raw.items()}
         for i, s in enumerate(self.slices):
@@ -1456,7 +1429,7 @@ class DensityChart(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 26), 1))
         p.drawLine(QPointF(self.PAD - 6, base), QPointF(w - self.PAD + 6, base))
         p.setPen(Qt.NoPen)
-        order = sorted(self.curves, key=lambda i: (self.slices[i][0] != "Free", self.pops[i]))  # free behind, hovered on top
+        order = sorted(self.curves, key=lambda i: (self.slices[i][0] != "Free", self.pops[i]))
         xs = [self.PAD - 6 + n * 2 for n in range((w - 2 * self.PAD + 12) // 2 + 1)]
         for i in order:
             name, _size, hexcolor = self.slices[i]
@@ -1482,7 +1455,7 @@ class DensityChart(QWidget):
         rise = 1 - (1 - min(1.0, self._sweep)) ** 3
         if not self.curves or pos.y() > base + 8:
             return -1
-        for group in (False, True):  # real categories first; free space only where nothing else is
+        for group in (False, True):
             best, best_top = -1, 1e9
             for i in self.curves:
                 if (self.slices[i][0] == "Free") != group:
@@ -1589,7 +1562,7 @@ class FadeText(QWidget):
         self.anim.start()
 
     def _done(self):
-        if self.phase == "out":  # fully faded out: swap the text, fade the new one in
+        if self.phase == "out":
             self.shown, self.phase = self.target, "in"
             self._fade(1.0, 170)
         else:
@@ -1645,7 +1618,7 @@ class TintLabel(QLabel):
         self.update()
 
     def fade_to(self, text):
-        if text == self.text():  # nothing changes: no fade out and in, which only looked like a flicker
+        if text == self.text():
             self.x = 1.0
             return
         self.old = self.text()
@@ -1659,7 +1632,7 @@ class TintLabel(QLabel):
     def paintEvent(self, _):
         p = QPainter(self)
         f = QFont(self.font())
-        f.setStyleStrategy(QFont.NoSubpixelAntialias)  # same grayscale smoothing during the zoom and at rest
+        f.setStyleStrategy(QFont.NoSubpixelAntialias)
         p.setFont(f)
         rect, flags = self.contentsRect(), int(self.alignment())
         new_alpha = 1.0
@@ -1684,7 +1657,7 @@ class StatusPill(QWidget):
     never skips when a sensor reading arrives late. The dot breathes while readings keep coming, turns amber when
     something is limited, missing or stalled, and is grey while starting. The full message is in the tooltip."""
     H, TITLE, STALE = 30, "Live hardware metrics", 6.0
-    PAD, DOT, GAP = 16, 7, 8  # equal padding on both sides; the dot and the text are centred as one group
+    PAD, DOT, GAP = 16, 7, 8
 
     def __init__(self, text=""):
         super().__init__()
@@ -1695,7 +1668,7 @@ class StatusPill(QWidget):
         self.setFont(f)
         self.state, self.status = "idle", ""
         self.live_since = self.last_reading = None
-        self.tick = QTimer(self)  # repaints the clock and the breathing dot
+        self.tick = QTimer(self)
         self.tick.setInterval(50)
         self.tick.timeout.connect(self.step)
         self.setText(text)
@@ -1724,7 +1697,7 @@ class StatusPill(QWidget):
         so the width only changes when the clock gains a digit, not on every tick."""
         import re
         measured = re.sub(r"\d", "8", self.shown_text())
-        self.text_w = QFontMetricsF(self.font()).horizontalAdvance(measured)  # fractional: no rounding drift on scaled displays
+        self.text_w = QFontMetricsF(self.font()).horizontalAdvance(measured)
         width = min(math.ceil(self.text_w) + 2 + self.DOT + self.GAP + 2 * self.PAD, 560)
         if width != self.width():
             self.setFixedWidth(width)
@@ -1753,9 +1726,9 @@ class StatusPill(QWidget):
         text = self.shown_text()
         fm = QFontMetrics(self.font())
         room = self.width() - 2 * self.PAD - self.DOT - self.GAP
-        if fm.horizontalAdvance(text) > room + 2:  # only a message longer than the cap is cut
+        if fm.horizontalAdvance(text) > room + 2:
             text = fm.elidedText(text, Qt.ElideRight, room)
-        start = (self.width() - (self.DOT + self.GAP + min(self.text_w, room))) / 2  # dot + text centred together
+        start = (self.width() - (self.DOT + self.GAP + min(self.text_w, room))) / 2
         c = QPointF(start + self.DOT / 2, self.H / 2)
         p.setPen(Qt.NoPen)
         if state == "live":
@@ -1849,13 +1822,13 @@ class FlowGrid(QLayout):
     def arrange(self, rect, place):
         m = self.contentsMargins()
         inner = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-        shown = [item for item in self.entries if not item.isEmpty()]  # hidden cards take no room
+        shown = [item for item in self.entries if not item.isEmpty()]
         y = inner.y()
         if not shown:
             return m.top() + m.bottom()
         per_row = max(1, (inner.width() + self.gap) // (self.min_width + self.gap))
         room = inner.width() - self.gap * (per_row - 1)
-        widths = [room // per_row + (1 if k < room % per_row else 0) for k in range(per_row)]  # same in every row
+        widths = [room // per_row + (1 if k < room % per_row else 0) for k in range(per_row)]
         for start in range(0, len(shown), per_row):
             row = shown[start:start + per_row]
             height = max(item.sizeHint().height() for item in row)
@@ -1890,7 +1863,7 @@ class MeterBar(QWidget):
     def set_value(self, fraction, alert=False):
         fraction = max(0.0, min(1.0, float(fraction)))
         self.alert = alert
-        if not self.isVisible():  # first time on screen: no glide from zero
+        if not self.isVisible():
             self.anim.stop()
             self.shown = fraction
             self.update()
@@ -1925,7 +1898,7 @@ class MetricCard(QFrame):
         self.value.setObjectName("metricValue")
         self.meter = MeterBar()
         self.meter.hide()
-        self.setMinimumHeight(92)  # every card is the height of one with a bar; the text is centred inside it
+        self.setMinimumHeight(92)
         layout.addStretch(1)
         layout.addWidget(self.title)
         layout.addWidget(self.value)
@@ -1948,7 +1921,7 @@ class MetricCard(QFrame):
     def set_alert(self, alert):
         self.value.setStyleSheet("color: #ff6268;" if alert else "")
 
-    HOT_C = 80  # at or above this the reading turns red; below it the text stays white
+    HOT_C = 80
 
     def set_temperature(self, temperature):
         hot = temperature is not None and temperature >= self.HOT_C
@@ -1956,7 +1929,7 @@ class MetricCard(QFrame):
 
 
 class TaskRow(Row):
-    always = False  # True: Apply never greys out (the tweak's state can't be read back), and Revert stays usable
+    always = False
 
     def __init__(self, title, subtitle, on_apply=None, on_revert=None, reversible=True):
         super().__init__(title, subtitle)
@@ -1977,7 +1950,7 @@ class TaskRow(Row):
             self.revert.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
             self.revert.clicked.connect(on_revert)
             self.right.addWidget(self.revert)
-        if self.apply is not None and self.revert is None:  # nothing to undo: keep Revert in its place, disabled
+        if self.apply is not None and self.revert is None:
             self.revert = Button("Revert")
             self.revert.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
             self.revert.setEnabled(False)
@@ -1987,7 +1960,7 @@ class TaskRow(Row):
             self.add_badge(PillLabel("Irreversible"))
             self.sub.setText(self.sub.text().replace(" This cannot be reverted.", "").replace("This cannot be reverted.", "").strip())
         self.toggle = None
-        if on_apply is None:  # a row without an Apply button (Settings) is controlled by its switch
+        if on_apply is None:
             self.toggle = Toggle()
             self.right.addWidget(self.toggle)
 
@@ -2016,8 +1989,8 @@ class RunRow(Row):
         self.b.setCursor(Qt.PointingHandCursor)
         self.b.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
         self.b.clicked.connect(on_run)
-        self.right.addWidget(self.b)  # Run sits where Apply normally does
-        if show_revert:  # single-use actions can't be undone: Revert stays in its place, disabled, to keep rows aligned
+        self.right.addWidget(self.b)
+        if show_revert:
             self.revert = Button("Revert")
             self.revert.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
             self.revert.setEnabled(False)
@@ -2105,7 +2078,7 @@ class ElidedLabel(QLabel):
 
 
 class JobRow(HoverFrame):
-    HOVER_LEVEL = 11  # alpha of the white hover wash; a bit lighter than other rows
+    HOVER_LEVEL = 11
 
     def __init__(self, job, kernel):
         super().__init__()
@@ -2252,13 +2225,13 @@ class IOSScrollBar(QWidget):
         self.top, self.bottom = top, bottom
         self._op = 0.0
         self.hover = False
-        self.drag = None  # (mouse y, scroll value) while dragging
+        self.drag = None
         self.setMouseTracking(True)
         self.setCursor(Qt.ArrowCursor)
         self.fade = QVariantAnimation(self)
         self.fade.setEasingCurve(QEasingCurve.OutCubic)
         self.fade.valueChanged.connect(self._set_op)
-        self._g = 0.0  # 0 = resting size, 1 = hovered/dragged size
+        self._g = 0.0
         self.grow = QVariantAnimation(self)
         self.grow.setEasingCurve(QEasingCurve.OutCubic)
         self.grow.valueChanged.connect(self._set_g)
@@ -2267,7 +2240,7 @@ class IOSScrollBar(QWidget):
         self.idle.setInterval(900)
         self.idle.timeout.connect(self.dim)
         self.bar.valueChanged.connect(self.poke)
-        self.bar.valueChanged.connect(lambda *_: self.update())  # follow the content on every scroll step
+        self.bar.valueChanged.connect(lambda *_: self.update())
         self.bar.rangeChanged.connect(self.place)
         area.installEventFilter(self)
         self.place()
@@ -2276,7 +2249,7 @@ class IOSScrollBar(QWidget):
         if obj is self.area:
             if e.type() == QEvent.Resize:
                 self.place()
-            elif e.type() == QEvent.Show:  # flash the pill when the app or a page opens
+            elif e.type() == QEvent.Show:
                 QTimer.singleShot(0, self.poke)
         return False
 
@@ -2287,7 +2260,7 @@ class IOSScrollBar(QWidget):
         self.setVisible(self.bar.maximum() > self.bar.minimum())
         self.raise_()
         self.update()
-        if self.isVisible() and not was:  # content just became scrollable
+        if self.isVisible() and not was:
             self.poke()
 
     def _set_op(self, v):
@@ -2364,7 +2337,7 @@ class IOSScrollBar(QWidget):
         if e.button() != Qt.LeftButton:
             return
         y, size = self.handle()
-        if not (y <= e.position().y() <= y + size):  # click on the strip: centre the pill there
+        if not (y <= e.position().y() <= y + size):
             self.scroll_to(e.position().y() - size / 2, size)
             y, size = self.handle()
         self.drag = (e.position().y(), self.bar.value())
@@ -2392,7 +2365,7 @@ class IOSScrollBar(QWidget):
             self.bar.setValue(int(self.bar.minimum() + max(0.0, min(1.0, y / track)) * rng))
 
     def wheelEvent(self, e):
-        QApplication.sendEvent(self.area.viewport(), e)  # keep the eased wheel scrolling over the strip
+        QApplication.sendEvent(self.area.viewport(), e)
 
 
 class Page(QScrollArea):
@@ -2404,7 +2377,7 @@ class Page(QScrollArea):
         content.setObjectName("content")
         self.setWidget(content)
         SmoothScroller(self)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # the floating pill replaces it
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.ios_bar = IOSScrollBar(self, top=TITLEBAR_H + 6 if CUSTOM_TITLEBAR else 6)
         outer = QHBoxLayout(content)
         outer.setContentsMargins(20, 0, 20, 0)
@@ -2492,7 +2465,7 @@ class FlatLabel(QLabel):
         fm = QFontMetricsF(self.font())
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        pen = QPen(self._color, 0.35)  # a hairline stroke on top of the fill makes the text a touch bolder
+        pen = QPen(self._color, 0.35)
         pen.setJoinStyle(Qt.RoundJoin)
         p.setPen(pen)
         p.setBrush(self._color)
@@ -2504,12 +2477,12 @@ class FlatLabel(QLabel):
 
 class Panel(QFrame):
     """Frosted-glass panel: paints a blurred copy of what is behind it, tinted dark."""
-    TINT, WASH = 150, 0  # dark tint alpha; faint white wash alpha (lets the blur read as glass)
+    TINT, WASH = 150, 0
 
     def __init__(self, parent):
         super().__init__(parent)
         self.bg = None
-        self.bg_src = None  # set: draw exactly this part of bg (instead of mapping from window coordinates)
+        self.bg_src = None
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -2524,10 +2497,6 @@ class Panel(QFrame):
             k = self.bg.width() / max(self.window().width(), 1)
             g = self.geometry()
             src = QRectF(g.x() * k, g.y() * k, g.width() * k, g.height() * k)
-        # Source mode replaces whatever is underneath, so a partial repaint (a hovered row) can never
-        # stack another tinted layer on top of the old one and leave dark boxes behind. The blurred picture is
-        # painted as the fill of the rounded shape itself (no clip path): a clip plus a fill would apply the
-        # anti-aliased corner coverage twice and leave a visible rim around the edge.
         p.setCompositionMode(QPainter.CompositionMode_Source)
         if src is not None and src.width() > 0 and src.height() > 0:
             sx, sy = self.width() / src.width(), self.height() / src.height()
@@ -2662,14 +2631,14 @@ class SystemIcon(QWidget):
     """Status icon for the result badge, kept minimal: a flat, muted squircle with a thin white glyph. Green with a
     check for success, amber with an exclamation mark for a failure, grey with three dots while working. Changing
     state glides the colour, cross-fades the glyph and gives the squircle a small pop. Drawn on a 24-unit grid."""
-    S, GRID, PAD = 20, 24.0, 4  # PAD: spare room around the icon for the pop
+    S, GRID, PAD = 20, 24.0, 4
     COLORS = {None: (104, 104, 110), True: (48, 164, 92), False: (224, 158, 56)}
 
     def __init__(self, parent):
         super().__init__(parent)
         self.setFixedSize(self.S + 2 * self.PAD, self.S + 2 * self.PAD)
         self.ok, self.prev, self.t = True, True, 1.0
-        c, half, n = self.GRID / 2, self.GRID / 2 - 0.5, 4.6  # n > 2 squares the circle off: a superellipse
+        c, half, n = self.GRID / 2, self.GRID / 2 - 0.5, 4.6
         pts = QPolygonF()
         for k in range(241):
             a = 2 * math.pi * k / 240
@@ -2729,7 +2698,7 @@ class SystemIcon(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.translate(self.PAD, self.PAD)
         p.scale(self.S / self.GRID, self.S / self.GRID)
-        pop = 1 + 0.18 * math.sin(math.pi * self.t)  # grows a little in the middle of the change, then settles
+        pop = 1 + 0.18 * math.sin(math.pi * self.t)
         p.translate(self.GRID / 2, self.GRID / 2)
         p.scale(pop, pop)
         p.translate(-self.GRID / 2, -self.GRID / 2)
@@ -2756,8 +2725,6 @@ class BadgeZoom(QGraphicsEffect):
         self.update()
 
     def boundingRectFor(self, rect):
-        # the effect may only paint inside this rect: without the extra room a badge scaled above 1.0 had its
-        # edges cut off at the widget's own bounds
         return rect.adjusted(-24, -24, 24, 24)
 
     def draw(self, painter):
@@ -2781,27 +2748,27 @@ class ResultPopup(Panel):
     closes it sooner and "View log" opens the Activity page."""
     view_log = Signal()
     H, GAP, SHOW_MS = 56, 14, 2500
-    TEXT_PX = 14  # title, the line under it and "View log" all use this one size
-    BAR_ROOM = 24  # extra height while a progress bar is shown, so it has its own space under the text
-    BAR_H, BAR_GAP = 4, 4  # bar thickness; gap between the text area and the bar (the rest of BAR_ROOM is padding below it)
-    IN, OUT = 0.6, 0.92  # scale it grows from / shrinks to
-    TINT, WASH = 100, 7  # dark tint over the blur; white wash makes it a touch brighter than the app
+    TEXT_PX = 14
+    BAR_ROOM = 24
+    BAR_H, BAR_GAP = 4, 4
+    IN, OUT = 0.6, 0.92
+    TINT, WASH = 100, 7
 
     def __init__(self, parent):
         super().__init__(parent)
         self.failed, self.note = False, ""
-        self.progress = None  # 0..1 while a long operation reports how far it is, else None (no bar)
-        self.marquee = False  # True: the operation cannot say how far it is, so the bar just keeps moving
-        self.glass = None   # finished picture of the blurred glass (see build_glass)
-        self.out = False    # zooming out
-        self.k, self.o = 1.0, 0.0  # current scale and opacity
+        self.progress = None
+        self.marquee = False
+        self.glass = None
+        self.out = False
+        self.k, self.o = 1.0, 0.0
         self.ok = True
         self.zoom = None
-        self.bar = QTimer(self)  # how long it stays up
+        self.bar = QTimer(self)
         self.bar.setSingleShot(True)
         self.bar.setInterval(self.SHOW_MS)
         self.bar.timeout.connect(self.dismiss)
-        self.tick = QTimer(self)  # re-blurs the page behind the badge while it is up, so it follows scrolling
+        self.tick = QTimer(self)
         self.tick.setInterval(40)
         self.tick.timeout.connect(self.live)
         lay = QHBoxLayout(self)
@@ -2875,12 +2842,10 @@ class ResultPopup(Panel):
         picture instead of repainting the glass on every frame, so the blur is there from the first frame."""
         dpr = self.devicePixelRatioF()
         w, h = self.width(), self.height()
-        self.glass_size = (w, h)  # what this picture was built for (paintEvent rebuilds it if the badge changed size since)
-        # round the pixel size UP: at a fractional scale (125%) int() made the picture a pixel smaller than the badge,
-        # which cut off the outline on the right and bottom edges
+        self.glass_size = (w, h)
         img = QImage(max(math.ceil(w * dpr), 1), max(math.ceil(h * dpr), 1), QImage.Format_ARGB32_Premultiplied)
         img.setDevicePixelRatio(dpr)
-        img.fill(Qt.transparent)  # beyond the rounded shape stays clear (the mask below cuts it anyway)
+        img.fill(Qt.transparent)
         p0 = QPainter(img)
         p0.fillRect(QRectF(0, 0, w, h), QColor(BG))
         p0.end()
@@ -2893,8 +2858,6 @@ class ResultPopup(Panel):
             p.fillRect(full, QColor(255, 255, 255, self.WASH))
         path = QPainterPath()
         path.addRoundedRect(full.adjusted(0.5, 0.5, -0.5, -0.5), 18, 18)
-        # Cut the corners once, anti-aliased. The mask must cover the whole picture: DestinationIn only changes
-        # pixels the drawn shape touches, so filling just the rounded path would leave the corners opaque (a box).
         mask = QImage(img.size(), QImage.Format_ARGB32_Premultiplied)
         mask.setDevicePixelRatio(dpr)
         mask.fill(Qt.transparent)
@@ -2916,20 +2879,20 @@ class ResultPopup(Panel):
             super().paintEvent(e)
             return
         if self.bg is not None and getattr(self, "glass_size", None) != (self.width(), self.height()):
-            self.fit_glass()  # a stale picture (made for another size) would show cut-off edges or a gap
+            self.fit_glass()
         p = QPainter(self)
         p.drawImage(0, 0, self.glass)
         if self.progress is not None:
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
             bh = self.BAR_H
-            left, width, y = 28, self.width() - 56, self.H + self.BAR_GAP  # fixed under the text: the growing badge reveals it
-            appear = max(0.0, min(1.0, (self.height() - self.H) / self.BAR_ROOM))  # 0..1 while the badge grows
-            appear = appear * appear * (3 - 2 * appear)  # the bar fades in with the growth instead of popping
+            left, width, y = 28, self.width() - 56, self.H + self.BAR_GAP
+            appear = max(0.0, min(1.0, (self.height() - self.H) / self.BAR_ROOM))
+            appear = appear * appear * (3 - 2 * appear)
             p.setBrush(QColor(255, 255, 255, int(30 * appear)))
             p.drawRoundedRect(QRectF(left, y, width, bh), bh / 2, bh / 2)
             p.setBrush(QColor(255, 255, 255, int(200 * appear)))
-            if self.marquee:  # a short piece sliding along the track, easing at both ends
+            if self.marquee:
                 track = QPainterPath()
                 track.addRoundedRect(QRectF(left, y, width, bh), bh / 2, bh / 2)
                 p.setClipPath(track)
@@ -2948,7 +2911,7 @@ class ResultPopup(Panel):
             return
         grow = getattr(self, "grow", None)
         if grow is not None and grow.state() == QAbstractAnimation.Running:
-            return  # the capture taken for the growth must stay until it finishes
+            return
         self.snap()
         self.update()
 
@@ -2956,7 +2919,7 @@ class ResultPopup(Panel):
         p = self.parentWidget()
         self.move((p.width() - self.width()) // 2, TITLEBAR_H + self.GAP)
 
-    def place(self):  # window resized
+    def place(self):
         if self.isVisible():
             self.home()
 
@@ -2969,7 +2932,7 @@ class ResultPopup(Panel):
             lay.setContentsMargins(18, 0, 14, 0)
             self.setFixedHeight(self.H)
             return
-        self.snap(height=self.H + self.BAR_ROOM)  # one capture covers the whole growth
+        self.snap(height=self.H + self.BAR_ROOM)
         self.grow = QVariantAnimation(self)
         self.grow.setStartValue(float(self.height()))
         self.grow.setEndValue(float(self.H + self.BAR_ROOM))
@@ -2979,7 +2942,6 @@ class ResultPopup(Panel):
         def step(v):
             h = int(round(float(v)))
             self.setFixedHeight(h)
-            # the bottom margin grows with the height, so the text area stays exactly H tall and the text does not shift
             lay.setContentsMargins(18, 0, 14, max(0, h - self.H))
             self.fit_glass()
             self.update()
@@ -2999,7 +2961,7 @@ class ResultPopup(Panel):
         elif fraction >= 0:
             self.marquee = False
             self.progress = max(0.0, min(1.0, float(fraction)))
-        elif first:  # -1: only the text changes
+        elif first:
             self.progress = 0.0
         if first:
             self.set_room(True)
@@ -3011,7 +2973,7 @@ class ResultPopup(Panel):
             lay.invalidate()
             lay.activate()
             wanted = lay.sizeHint().width()
-            if wanted > self.width():  # it only grows during the operation, so the badge never shrinks and jumps
+            if wanted > self.width():
                 self.setFixedWidth(wanted)
                 self.home()
                 self.fit_glass()
@@ -3042,8 +3004,6 @@ class ResultPopup(Panel):
         gliding = getattr(self, "glide", None) is not None and self.glide.state() == QAbstractAnimation.Running
         if (ok == self.ok and self.progress is None and self.title.toolTip() == title
                 and self.sub.toolTip() == sub):
-            # the very same message again: no page re-capture, no transition. Just the bump and a fresh
-            # countdown, so the click answers at once.
             self.bump()
             if not gliding and self.zoom is None:
                 self.rest()
@@ -3067,8 +3027,6 @@ class ResultPopup(Panel):
         self.pulse.setEasingCurve(QEasingCurve.Linear)
 
         def step(v):
-            # quick rise (the first 22% of the time) so the click is answered at once, then a long soft settle;
-            # both halves ease with zero speed at the peak, so there is no corner in the motion
             v = float(v)
             if v < 0.22:
                 u = v / 0.22
@@ -3110,7 +3068,7 @@ class ResultPopup(Panel):
         return lay.sizeHint().width()
 
     def reveal(self, title, sub, ok):
-        self.setFixedWidth(self.fill(title, sub, ok))  # sized from the new text, not the previous one
+        self.setFixedWidth(self.fill(title, sub, ok))
         self.snap()
         self.bar.stop()
         self.animate(self.IN, 1.0, 0.0, 1.0, False, 340, QEasingCurve.OutQuint)
@@ -3123,7 +3081,7 @@ class ResultPopup(Panel):
         if getattr(self, "glide", None) is not None:
             self.glide.stop()
         w0, w1 = self.width(), self.fill(title, sub, ok, animate=True)
-        self.tick.stop()  # no page re-capture while it animates
+        self.tick.stop()
         self.snap(max(w0, w1))
         self.glide = QVariantAnimation(self)
         self.glide.setStartValue(0.0)
@@ -3137,7 +3095,7 @@ class ResultPopup(Panel):
             self.title.set_progress(v)
             self.sub.set_progress(v)
             w = int(round(w0 + (w1 - w0) * curve.valueForProgress(min(1.0, v * 1.4))))
-            if w != self.width():  # rebuilding the glass is the costly part: only when the width really moved
+            if w != self.width():
                 self.setFixedWidth(w)
                 self.home()
                 self.fit_glass()
@@ -3164,16 +3122,16 @@ class ResultPopup(Panel):
     def animate(self, k0, k1, o0, o1, hide, ms, ease, then=None):
         if self.zoom:
             self.zoom.stop()
-        if getattr(self, "pulse", None) is not None:  # a bump in progress hands over to the zoom
+        if getattr(self, "pulse", None) is not None:
             self.pulse.stop()
             self.pulse = None
         self.out = hide
         fx = BadgeZoom(self, k0, o0)
         self.setGraphicsEffect(fx)
-        self.home()  # must move before show(): place() skips hidden widgets, which left it at the top-left corner
+        self.home()
         self.show()
         self.raise_()
-        self.tick.stop()  # no page re-capture while it animates: it made the zoom stutter
+        self.tick.stop()
 
         curve = QEasingCurve(ease)
         clock = {"n": 0, "t0": 0.0, "over": False}
@@ -3184,8 +3142,6 @@ class ResultPopup(Panel):
                 self.done(hide, then)
 
         def step(_):
-            # The first frame is the expensive one (text, caches). Time starts on the second tick, after that
-            # frame is on screen, so the animation does not begin with a jump.
             now = time.perf_counter()
             clock["n"] += 1
             if clock["n"] == 1:
@@ -3201,7 +3157,7 @@ class ResultPopup(Panel):
                 anim.stop()
                 finish()
 
-        anim = QVariantAnimation(self)  # only a frame clock: the easing is applied in step()
+        anim = QVariantAnimation(self)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
         anim.setDuration(ms + 400)
@@ -3223,7 +3179,7 @@ class ResultPopup(Panel):
             self.k, self.o = 1.0, 0.0
         else:
             self.rest()
-            self.tick.start()  # live blur resumes once it is at rest
+            self.tick.start()
 
     def dismiss(self):
         if self.isVisible() and not self.out:
@@ -3234,11 +3190,11 @@ class ResultPopup(Panel):
 class SearchDock(QWidget):
     """Search field pinned over the bottom of a scrolling page, frosted over whatever scrolls behind it."""
     H, GAP = 60, 37
-    MAX_GROW = 28  # px of extra width when focused
-    GROW_H = 0.05  # extra height at full scale (fraction)
-    HOVER_SCALE = 0.45  # how much of the full grow a hover reaches
-    PAD_X, PAD_Y = 16, 2  # the widget is a little bigger than the pill so the pill can grow in sub-pixel steps inside it
-    WIDTH = 700  # the dock is a fixed 700px wide and stays centred (shrinks only on narrow windows)
+    MAX_GROW = 28
+    GROW_H = 0.05
+    HOVER_SCALE = 0.45
+    PAD_X, PAD_Y = 16, 2
+    WIDTH = 700
     SUGGESTIONS = ("OBS Studio", "Discord", "Steam", "VLC", "Visual Studio Code", "7-Zip",
                    "Firefox", "Notepad++", "Audacity", "Python")
 
@@ -3246,28 +3202,28 @@ class SearchDock(QWidget):
         super().__init__(page.parentWidget())
         self.page = page
         self.edit = edit
-        self.extra = extra  # optional control at the right end of the bar, behind a divider (the Item Type / A-Z switch)
-        self.extra_w = extra.width() if extra is not None else 0  # the switch's own width, before the margin is added
+        self.extra = extra
+        self.extra_w = extra.width() if extra is not None else 0
         if extra is not None:
             extra.setParent(self)
-            extra.setMinimumSize(0, 0)  # release its fixed size: the dock gives it a larger, constant geometry
+            extra.setMinimumSize(0, 0)
             extra.setMaximumSize(16777215, 16777215)
             extra.show()
         self._focus = 0.0
         self._base_rect = QRect()
-        self._pill = QRectF()  # the visible bar, in widget coordinates, with fractional size while hover-scaling
+        self._pill = QRectF()
         self.backdrop = QPixmap()
         self.backdrop_src = QRectF()
         self.backdrop_k = 1.0
-        self.focus_anim = QVariantAnimation(self)  # focus scale: one smooth ease, no bounce
+        self.focus_anim = QVariantAnimation(self)
         self.focus_anim.setDuration(380)
         curve = QEasingCurve(QEasingCurve.BezierSpline)
         curve.addCubicBezierSegment(QPointF(0.32, 0.0), QPointF(0.15, 1.0), QPointF(1.0, 1.0))
         self.focus_anim.setEasingCurve(curve)
         self.focus_anim.valueChanged.connect(self._set_focus)
         self._hover, self._hvel, self._htarget, self._hlast, self._hfresh = 0.0, 0.0, 0.0, 0.0, False
-        self._hgoal = 0.0  # the smoothed hover decision the spring follows
-        self.hover_timer = QTimer(self)  # hover scale chases its target (no bounce), keeping its momentum
+        self._hgoal = 0.0
+        self.hover_timer = QTimer(self)
         self.hover_timer.setTimerType(Qt.PreciseTimer)
         self.hover_timer.timeout.connect(self.hover_step)
         edit.setParent(self)
@@ -3291,7 +3247,7 @@ class SearchDock(QWidget):
         self.edit.installEventFilter(self)
         self.typing_i, self.typing_n, self.typing_mode = 0, 0, "type"
         self.ph_x = 30.0
-        self.ph_text, self.ph_alpha = "", 1.0  # the animated placeholder is drawn by the dock, not the QLineEdit
+        self.ph_text, self.ph_alpha = "", 1.0
         edit.setPlaceholderText("")
         self.ph_anim = QVariantAnimation(self)
         self.ph_anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -3315,7 +3271,7 @@ class SearchDock(QWidget):
         self.ph_anim.stop()
         self.ph_anim.setStartValue(self.ph_alpha)
         self.ph_anim.setEndValue(target)
-        self.ph_anim.setDuration(70 if target == 0.0 else 320)  # vanish almost instantly when typing starts
+        self.ph_anim.setDuration(70 if target == 0.0 else 320)
         self.ph_anim.start()
 
     def type_step(self):
@@ -3325,14 +3281,14 @@ class SearchDock(QWidget):
         if not self.edit.text() and self.isVisible() and not WindowState.moving:
             if self.typing_mode == "type":
                 self.typing_n += 1
-                delay = 70 + (self.typing_n * 37) % 45  # uneven keystrokes feel human
+                delay = 70 + (self.typing_n * 37) % 45
                 if self.typing_n >= len(word):
                     self.typing_mode, delay = "hold", 1500
             elif self.typing_mode == "hold":
                 self.typing_mode, delay = "delete", 200
             else:
                 self.typing_n -= 1
-                delay = 55  # slow delete
+                delay = 55
                 if self.typing_n <= 0:
                     self.typing_n, self.typing_mode, delay = 0, "type", 450
                     self.typing_i += 1
@@ -3363,7 +3319,7 @@ class SearchDock(QWidget):
     def animate_hover(self, hovered):
         """Enter/leave events only wake the follower; it reads the cursor itself (see hover_step)."""
         if not self.hover_timer.isActive():
-            hz = self.screen().refreshRate() if self.screen() else 60.0  # tick at the display's rate
+            hz = self.screen().refreshRate() if self.screen() else 60.0
             self.hover_timer.setInterval(max(4, int(1000 / max(hz, 30.0)) - 1))
             self._hfresh = True
             self.hover_timer.start()
@@ -3373,7 +3329,7 @@ class SearchDock(QWidget):
         can never flicker enter/leave), the decision is low-pass filtered, and the size follows the filtered value
         on a critically damped spring. Hovering in and out a lot therefore just bends one smooth curve."""
         now = time.monotonic()
-        if self._hfresh:  # first tick only starts the clock
+        if self._hfresh:
             self._hfresh, self._hlast = False, now
             return
         dt = min(now - self._hlast, 1 / 30)
@@ -3385,15 +3341,15 @@ class SearchDock(QWidget):
         before = self._hover
         steps = int(dt / 0.004) + 1
         h = dt / steps
-        w = 19.0  # spring stiffness (lower = slower, softer)
+        w = 19.0
         for _ in range(steps):
-            self._hvel += (-w * w * (self._hover - self._hgoal) - 2 * w * self._hvel) * h  # damping ratio 1
+            self._hvel += (-w * w * (self._hover - self._hgoal) - 2 * w * self._hvel) * h
             self._hover += self._hvel * h
         if (abs(self._hover - self._hgoal) < 0.0005 and abs(self._hvel) < 0.01
                 and abs(self._hgoal - self._htarget) < 0.0005):
             self._hover, self._hgoal, self._hvel = self._htarget, self._htarget, 0.0
             if not inside:
-                self.hover_timer.stop()  # at rest and the cursor is away: nothing to watch
+                self.hover_timer.stop()
         if self._hover != before:
             self.update_geometry()
             self.update()
@@ -3422,26 +3378,20 @@ class SearchDock(QWidget):
     def update_geometry(self):
         if self._base_rect.isNull():
             return
-        # Grow by a capped number of pixels, not a percentage: 2% of a wide window is more than the dock's
-        # side margin and the focused field would be clipped by the window edges.
-        room = max(0, self.parentWidget().width() - self._base_rect.width() - 16)  # never wider than the window
-        amount = self.HOVER_SCALE * self._hover  # only hovering scales the dock; focusing no longer does
+        room = max(0, self.parentWidget().width() - self._base_rect.width() - 16)
+        amount = self.HOVER_SCALE * self._hover
         bw, bh = self._base_rect.width(), self._base_rect.height()
         grow_w = min(0.04 * bw, self.MAX_GROW, room) * amount
         grow_h = bh * self.GROW_H * amount
-        # The widget never changes size while hovering; only the painted pill does, in fractional pixels with
-        # anti-aliased edges, so the growth is smooth instead of stepping a whole pixel at a time.
         self.setGeometry(self._base_rect.adjusted(-self.PAD_X, -self.PAD_Y, self.PAD_X, self.PAD_Y))
         self._pill = QRectF(self.PAD_X - grow_w / 2, self.PAD_Y - grow_h / 2, bw + grow_w, bh + grow_h)
         left, top = round(self._pill.left()), round(self._pill.top())
         width, height = round(self._pill.right()) - left, round(self._pill.bottom()) - top
         search_w = width
-        if self.extra is not None:  # the switch fills the right end of the bar, exactly as tall as the bar
+        if self.extra is not None:
             fw = self.extra_w
             search_w = width - fw
-            # constant widget (never moves or resizes), with room for the bar's growth around it ...
             self.extra.setGeometry(QRect(bw - fw, 0, fw + 2 * self.PAD_X, bh + 2 * self.PAD_Y))
-            # ... and it draws itself into the fractional right end of the pill
             self.extra.set_area(QRectF(self._pill.right() - bw, self._pill.top(), fw, self._pill.height()))
             self.extra.raise_()
         self.edit.setGeometry(QRect(left, top, search_w, height))
@@ -3508,18 +3458,16 @@ class SearchDock(QWidget):
         if self.ph_text and self.ph_alpha > 0.01:
             p.setFont(self.edit.font())
             p.setPen(QColor(138, 138, 138, int(255 * self.ph_alpha)))
-            if not self.edit.text():  # remember where the empty caret sits; typing moves the caret, not this
+            if not self.edit.text():
                 cr = self.edit.cursorRect()
                 if cr.height() > 0:
                     self.ph_x = self._pill.left() + cr.x() + 7
             x = self.ph_x
-            # Centre the letters themselves: a line box also holds the descender gap, which makes text
-            # centred by its line box look a little low. Put the middle of the cap height on the middle.
             baseline = self._pill.center().y() + QFontMetricsF(self.edit.font()).capHeight() / 2
             p.drawText(QPointF(x, baseline), self.ph_text)
         p.setPen(QPen(QColor(255, 255, 255, 32), 1))
         p.drawPath(path)
-        if self.extra is not None:  # thin divider between the search field and the switch
+        if self.extra is not None:
             x = self._pill.right() - self.extra_w + 0.5
             p.setPen(QPen(QColor(255, 255, 255, 30), 1))
             p.drawLine(QPointF(x, self._pill.top() + 16), QPointF(x, self._pill.bottom() - 16))
@@ -3544,8 +3492,6 @@ def blurred(pm, radius=18):
     p.end()
     return QPixmap.fromImage(out)
 
-
-# ---------- main window ----------
 
 class PopupBackdrop(QWidget):
     """Frosted-glass fill behind a dropdown list: a blurred copy of the window beneath it, tinted dark."""
@@ -3662,8 +3608,6 @@ class ComboItemDelegate(QStyledItemDelegate):
                 eased = (1.0 - math.cos(math.pi * s)) / 2.0
                 p.fillPath(path, QColor(255, 255, 255, int(7 * eased)))
                 draw_spotlight(p, path, rect, self.cursor, eased, 105, DROPDOWN_GLOW)
-        # Start from the application font, not the view's: a style-sheet font drops the app's rendering flags
-        # (grayscale antialiasing, no hinting), which is why this text looked different from everything else.
         font = QFont(QApplication.font())
         font.setFamily(option.font.family())
         font.setWeight(option.font.weight())
@@ -3693,8 +3637,6 @@ class ZoomEffect(QGraphicsEffect):
 
     def draw(self, painter):
         offset = QPoint()
-        # Device pixels, drawn 1:1: the popup is rendered at the screen's real resolution and only resampled
-        # while the zoom is actually animating, so text isn't softened by a scale-by-1.0 pass.
         pm = self.sourcePixmap(Qt.DeviceCoordinates, offset, QGraphicsEffect.NoPad)
         painter.save()
         painter.setWorldTransform(QTransform())
@@ -3769,7 +3711,7 @@ class FadeOverlay(QWidget):
         self.update()
 
     def snapshot(self):
-        self.old = self.parentWidget().grab()  # includes this overlay while it is still showing
+        self.old = self.parentWidget().grab()
 
     def play(self):
         self.anim.stop()
@@ -3794,16 +3736,16 @@ class SegmentedFilter(QWidget):
 
     def __init__(self, options, height=40, text_pad=36, min_seg=ROW_ACTION_BUTTON_WIDTH, radius=None, flat=False):
         super().__init__()
-        self.flat = flat  # flat: no track of its own, the surface behind it (the dock's frosted pill) shows through
-        self.area = None  # optional fractional rect (widget coordinates) to draw in instead of the whole widget
+        self.flat = flat
+        self.area = None
         if flat:
-            self.PAD = 10  # inside the 60px bar the segments keep a normal 40px height
+            self.PAD = 10
         if radius is not None:
-            self.RADIUS = radius  # instance value shadows the class default
-        self.options = options  # [(label, data), ...]
+            self.RADIUS = radius
+        self.options = options
         self.index = 0
-        self._pos = 0.0  # thumb position, in segments
-        self._hov = [0.0] * len(options)  # per-segment hover fade, 0..1
+        self._pos = 0.0
+        self._hov = [0.0] * len(options)
         f = QFont(QApplication.font())
         f.setFamily(self.font().family())
         f.setPixelSize(15)
@@ -3811,7 +3753,6 @@ class SegmentedFilter(QWidget):
         f.setHintingPreference(QFont.PreferNoHinting)
         self.setFont(f)
         fm = QFontMetrics(f)
-        # two buttons of ROW_ACTION_BUTTON_WIDTH plus the 8px gap between them: 2 * seg_w + 2 * PAD = 200
         self.seg_w = max(max(fm.horizontalAdvance(t) for t, _ in options) + text_pad, min_seg)
         self.setFixedSize(self.seg_w * len(options) + self.PAD * 2, height)
         self.setCursor(Qt.PointingHandCursor)
@@ -3878,7 +3819,7 @@ class SegmentedFilter(QWidget):
             return
         self.index = i
         self.anim.stop()
-        self.activated.emit(i)  # first: whatever the listener does happens before the glide starts, never during it
+        self.activated.emit(i)
         self.anim.setStartValue(self._pos)
         self.anim.setEndValue(float(i))
         self.anim.start()
@@ -3907,7 +3848,7 @@ class SegmentedFilter(QWidget):
         p.drawPath(thumb_edge)
         for i, (text, _) in enumerate(self.options):
             seg = QRectF(r.left() + inset + i * self.seg_w, r.top(), self.seg_w, r.height())
-            near = 1.0 - min(1.0, abs(self._pos - i))  # 1 under the thumb, 0 away from it
+            near = 1.0 - min(1.0, abs(self._pos - i))
             base = 122 + 70 * self._hov[i]
             v = int(base + (255 - base) * near)
             p.setPen(QColor(v, v, v))
@@ -3922,7 +3863,7 @@ class ComboSwitcher(QObject):
     def eventFilter(self, obj, e):
         kind = e.type()
         if kind == QEvent.MouseButtonRelease and FluentCombo.pending is not None and not FluentCombo.released:
-            FluentCombo.released = True  # the release that belongs to the press we took over
+            FluentCombo.released = True
             QTimer.singleShot(0, FluentCombo.advance)
             return True
         if kind != QEvent.MouseButtonPress:
@@ -3936,13 +3877,13 @@ class ComboSwitcher(QObject):
         while target is not None and not isinstance(target, FluentCombo):
             target = target.parentWidget()
         if target is None or target is current or not target.isEnabled():
-            return switching  # a click elsewhere in the middle of a switch is ignored
+            return switching
         FluentCombo.pending, FluentCombo.released = target, False
         if not switching:
             FluentCombo.old_closed = False
-            QTimer.singleShot(1500, FluentCombo.force_advance)  # safety net: a switch can never get stuck half done
+            QTimer.singleShot(1500, FluentCombo.force_advance)
             if current._closing:
-                pass  # already fading out: it reports when it has closed
+                pass
             else:
                 current._quick = True
                 current.hidePopup()
@@ -3952,8 +3893,8 @@ class ComboSwitcher(QObject):
 class FluentCombo(QComboBox):
     FADE_IN_MS, FADE_OUT_MS = 420, 260
     ZOOM_FROM = 0.965
-    open_combo = None  # the one dropdown that is open (or fading out) right now
-    pending = None  # a dropdown waiting to open once the open one has closed and the mouse button is up
+    open_combo = None
+    pending = None
     released, old_closed = False, False
     _switcher = None
 
@@ -3980,17 +3921,17 @@ class FluentCombo(QComboBox):
         self._hover = 0.0
         self._cursor_pos = QPointF()
         self._closing = False
-        self._quick = False  # closing only to make room for another dropdown: a short fade
+        self._quick = False
         self._progress = 1.0
         self._fx = []
         self.zoom_from_bottom = False
         self.a_hover = QPropertyAnimation(self, b"hoverMix", self)
         self.a_cursor = QPropertyAnimation(self, b"cursorPosition", self)
-        self._caret = 0.0  # 0 = arrow down (closed), 1 = flipped 180 degrees (open)
+        self._caret = 0.0
         self.a_caret = QVariantAnimation(self)
         self.a_caret.setEasingCurve(bezier_curve(0.4, 0.0, 0.2, 1.0))
         self.a_caret.valueChanged.connect(self._set_caret)
-        self._text_alpha = 1.0  # the shown choice fades in when the user picks a new one
+        self._text_alpha = 1.0
         self.a_text = QVariantAnimation(self)
         self.a_text.setEasingCurve(QEasingCurve.OutCubic)
         self.a_text.valueChanged.connect(self._set_text_alpha)
@@ -3998,7 +3939,7 @@ class FluentCombo(QComboBox):
         self.setMouseTracking(True)
         self.installEventFilter(self)
 
-        QApplication.setEffectEnabled(Qt.UI_AnimateCombo, False)  # Qt's own top-down reveal
+        QApplication.setEffectEnabled(Qt.UI_AnimateCombo, False)
         self.setItemDelegate(ComboItemDelegate(self))
         popup = self.view().window()
         popup.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
@@ -4071,7 +4012,7 @@ class FluentCombo(QComboBox):
         return super().eventFilter(obj, event)
 
     def wheelEvent(self, e):
-        e.ignore()  # scrolling over the box never changes the choice; the page scrolls instead
+        e.ignore()
 
     def showPopup(self):
         popup = self.view().window()
@@ -4083,9 +4024,9 @@ class FluentCombo(QComboBox):
         self.set_progress(0.0)
         super().showPopup()
         g = popup.geometry()
-        popup.setGeometry(g.x() - 8, g.y(), g.width() + 16, g.height())  # container 16px wider than the box
-        self.zoom_from_bottom = popup.y() < self.mapToGlobal(QPoint(0, 0)).y()  # opened upwards
-        popup.move(popup.x(), popup.y() + (-5 if self.zoom_from_bottom else 5))  # 5px more gap from the box
+        popup.setGeometry(g.x() - 8, g.y(), g.width() + 16, g.height())
+        self.zoom_from_bottom = popup.y() < self.mapToGlobal(QPoint(0, 0)).y()
+        popup.move(popup.x(), popup.y() + (-5 if self.zoom_from_bottom else 5))
         self.animate_caret(True)
         for fx in self._fx:
             fx.from_bottom = self.zoom_from_bottom
@@ -4112,13 +4053,12 @@ class FluentCombo(QComboBox):
         self.fade_popup(0.0, 90 if self._quick else self.FADE_OUT_MS)
 
     def _open_pending(self):
-        FluentCombo.old_closed = True  # this dropdown is closed: a waiting one may now open
+        FluentCombo.old_closed = True
         QTimer.singleShot(0, FluentCombo.advance)
 
     def fade_popup(self, target, ms):
         self._fade.stop()
         self._fade.setDuration(ms)
-        # long soft landing when opening, gentle ease-in-out when closing
         self._fade.setEasingCurve(bezier_curve(0.16, 1.0, 0.3, 1.0) if target > self._progress
                                   else bezier_curve(0.4, 0.0, 0.2, 1.0))
         self._fade.setStartValue(self._progress)
@@ -4135,12 +4075,9 @@ class FluentCombo(QComboBox):
                 FluentCombo.open_combo = None
             self._open_pending()
         elif self._progress >= 1.0:
-            self.set_zoom_effects(False)  # fully open: draw the list directly, crisp like all other text
+            self.set_zoom_effects(False)
 
     def set_zoom_effects(self, on):
-        # Only the frosted panel zooms. The list stays a normal widget the whole time: text drawn through a graphics
-        # effect is rendered into an off-screen pixmap with different smoothing, so removing the effect at the end
-        # of the animation made the text visibly change weight.
         for widget in (self.view(), self._backdrop):
             widget.setGraphicsEffect(None)
         self._fx = []
@@ -4164,7 +4101,6 @@ class FluentCombo(QComboBox):
     popupProgress = Property(float, get_progress, set_progress)
 
     def paintEvent(self, e):
-        # same material as the buttons: flat dark fill, constant 1px border, soft glow under the cursor
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing)
         r = QRectF(self.rect())
@@ -4182,7 +4118,6 @@ class FluentCombo(QComboBox):
         h = self._hover
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing)
-        # the chosen option, drawn here (not by Qt) so it can fade in; same font and rendering as the rest of the app
         tf = QFont(QApplication.font())
         tf.setFamily(self.font().family())
         tf.setWeight(self.font().weight())
@@ -4195,8 +4130,6 @@ class FluentCombo(QComboBox):
         shown = QFontMetrics(tf).elidedText(self.currentText(), Qt.ElideRight, max(0, self.width() - 18 - 34))
         p.drawText(QRectF(18, 0, max(0, self.width() - 18 - 34), self.height()), Qt.AlignVCenter | Qt.AlignLeft, shown)
         p.setOpacity(1.0)
-        # the arrow is drawn as a path around its exact middle: a font glyph's visual centre is off from its
-        # box, which made it wobble while it turned
         arrow_alpha = int(122 + (200 - 122) * h)
         pen = QPen(QColor(arrow_alpha, arrow_alpha, arrow_alpha), 1.6)
         pen.setCapStyle(Qt.RoundCap)
@@ -4225,15 +4158,12 @@ def native_frame(hwnd):
     user.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
     user.SetWindowLongPtrW.restype = ctypes.c_ssize_t
     user.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
-    style = user.GetWindowLongPtrW(hwnd, -16)  # GWL_STYLE
-    style |= 0x00C00000 | 0x00040000 | 0x00020000 | 0x00010000  # CAPTION THICKFRAME MINIMIZEBOX MAXIMIZEBOX
+    style = user.GetWindowLongPtrW(hwnd, -16)
+    style |= 0x00C00000 | 0x00040000 | 0x00020000 | 0x00010000
     user.SetWindowLongPtrW(hwnd, -16, style)
     user.SetWindowPos(ctypes.c_void_p(hwnd), None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
     margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
     dwm.DwmExtendFrameIntoClientArea(ctypes.c_void_p(hwnd), ctypes.byref(margins))
-    # rounded corners, outline colour (the app's own border grey), and everything Windows draws behind the
-    # client area (caption fill, Mica backdrop) set to the app background, so the maximize animation's
-    # ghost frame is black like the app instead of system grey
     for attr, value in ((33, 2), (34, 0x1A1A1A), (35, 0x000000), (38, 1)):
         dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attr, ctypes.byref(ctypes.c_int(value)), 4)
 
@@ -4291,10 +4221,10 @@ class CaptionButton(QAbstractButton):
             base = tuple(int(c * 0.78) for c in base)
         c = QPointF(self.width() / 2.0, self.height() / 2.0)
         r = 8.0
-        p.setPen(QPen(QColor(0, 0, 0, 55), 0.8))  # thin darker rim, like the real thing
+        p.setPen(QPen(QColor(0, 0, 0, 55), 0.8))
         p.setBrush(QColor(*base))
         p.drawEllipse(c, r - 0.4, r - 0.4)
-        if self.hv > 0.01:  # glyph fades in on hover (all three together, like macOS)
+        if self.hv > 0.01:
             pen = QPen(QColor(ink[0], ink[1], ink[2], int(255 * self.hv)), 1.7)
             pen.setCapStyle(Qt.RoundCap)
             p.setPen(pen)
@@ -4328,7 +4258,7 @@ class CaptionButton(QAbstractButton):
             p.drawLine(cx - 3, cy - 5, cx + 5, cy - 5)
             p.drawLine(cx + 5, cy - 5, cx + 5, cy + 3)
         else:
-            p.setRenderHint(QPainter.Antialiasing)  # centred on the pixel grid, same size as the max box
+            p.setRenderHint(QPainter.Antialiasing)
             pen = QPen(col, 1.15)
             pen.setCapStyle(Qt.FlatCap)
             p.setPen(pen)
@@ -4341,13 +4271,13 @@ class CaptionButton(QAbstractButton):
 class TitleBar(QWidget):
     """Custom title bar. Transparent at rest; once the page under it is scrolled it shows a blurred,
     darkened copy of the content passing beneath it (like a website navbar)."""
-    BLUR_SCALE, BLUR_RADIUS = 4.0, 5.0  # the blur runs at 1/3 size with a gaussian of this radius (bigger = stronger)
+    BLUR_SCALE, BLUR_RADIUS = 4.0, 5.0
 
     def __init__(self, win):
         super().__init__(win)
         self.win = win
-        self.blur = None  # (blurred strip, x offset, width, dpr)
-        self.cache = None  # blurred levels of the page content around the scroll position
+        self.blur = None
+        self.cache = None
         self.amount = 0.0
         self.snap_next = False
         self.setFixedHeight(TITLEBAR_H)
@@ -4386,12 +4316,12 @@ class TitleBar(QWidget):
         self.dirty.timeout.connect(self.refresh)
 
     def schedule(self, instant=False, quiet=False):
-        self.cache = None  # content, size or page changed: re-blur from scratch
+        self.cache = None
         if instant:
             self.snap_next = True
             self.refresh()
             return
-        if quiet:  # window resizing / maximizing: wait until it settles so the UI thread stays free
+        if quiet:
             self.dirty.start(110)
         elif not self.dirty.isActive():
             self.dirty.start(24)
@@ -4404,7 +4334,7 @@ class TitleBar(QWidget):
         order = (self.b_max, self.b_min, self.b_close) if name == "mac" else (self.b_min, self.b_max, self.b_close)
         for b in order:
             lay.removeWidget(b)
-        idx = lay.indexOf(self.cap_pad)  # buttons always go right before the pad (index of a removed button drifted)
+        idx = lay.indexOf(self.cap_pad)
         for i, b in enumerate(order):
             lay.insertWidget(idx + i, b)
         self.update()
@@ -4436,7 +4366,7 @@ class TitleBar(QWidget):
         self.fade.stop()
         self.fade.setStartValue(self.amount)
         self.fade.setEndValue(end)
-        self.fade.setDuration(80)  # near-instant: new content under the bar is blurred right away
+        self.fade.setDuration(80)
         self.fade.start()
 
     @staticmethod
@@ -4449,7 +4379,7 @@ class TitleBar(QWidget):
         pad = int(radius * 2.5) + 2
         big = QImage(sw + 2 * pad, sh + 2 * pad, QImage.Format_ARGB32_Premultiplied)
         p = QPainter(big)
-        p.drawImage(QRect(0, 0, big.width(), big.height()), small, QRect(0, 0, sw, sh))  # background, replaced below
+        p.drawImage(QRect(0, 0, big.width(), big.height()), small, QRect(0, 0, sw, sh))
         p.drawImage(pad, pad, small)
         p.drawImage(QRect(pad, 0, sw, pad), small, QRect(0, 0, sw, 1))
         p.drawImage(QRect(pad, pad + sh, sw, pad), small, QRect(0, sh - 1, sw, 1))
@@ -4485,7 +4415,7 @@ class TitleBar(QWidget):
             return None
         w, h = int(round(content.width() * dpr)), int(round(height * dpr))
         img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-        img.fill(QColor(BG))  # the content itself is transparent; the page background is solid
+        img.fill(QColor(BG))
         img.setDevicePixelRatio(dpr)
         p = QPainter(img)
         content.render(p, QPoint(0, 0), QRegion(0, top, content.width(), height))
@@ -4504,7 +4434,7 @@ class TitleBar(QWidget):
         rows = []
         for py in range(zone):
             t = min(1.0, max(0.0, (py / dpr - hold_end) / (TITLEBAR_SOFT - SOFT_HOLD)))
-            s = 1.0 - t * t * (3.0 - 2.0 * t)  # smoothstep: 1 under the bar, 0 at the end of the fade
+            s = 1.0 - t * t * (3.0 - 2.0 * t)
             rows.append((s ** 0.5, int(TINT * s)))
         return rows
 
@@ -4518,7 +4448,7 @@ class TitleBar(QWidget):
         out.fill(Qt.transparent)
         p = QPainter(out)
         rows, last = c["rows"], sharp.height()
-        for py in range(0, len(rows), BAND):  # blend in thin bands, not single rows: half the draw calls
+        for py in range(0, len(rows), BAND):
             mix, tint = rows[py]
             bh = min(BAND, len(rows) - py, last - (off + py))
             if bh <= 0:
@@ -4532,7 +4462,7 @@ class TitleBar(QWidget):
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             p.setOpacity(1.0)
             p.fillRect(QRect(0, py, w, bh), QColor(10, 10, 10, tint))
-        p.end()  # no bottom fade: the frosted bar ends on a clean edge, like macOS / iOS
+        p.end()
         return out, dpr
 
     def viewport_x(self, page):
@@ -4550,7 +4480,6 @@ class TitleBar(QWidget):
     def refresh(self):
         page = self.win.current_scroll_area()
         value = page.verticalScrollBar().value() if page is not None else 0
-        # No blur at rest (nothing is under the bar yet); full blur after just 16px of scroll
         target = 0.0 if page is None else min(1.0, value / 16.0)
         if target > 0.0:
             c = self.cache
@@ -4574,7 +4503,6 @@ class TitleBar(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        # the bar's left part has the sidebar's tone so the two read as one column
         p.fillRect(QRectF(0, 0, self.win.sidebar.width(), TITLEBAR_H), QColor(SIDEBAR_BG))
 
     def mousePressEvent(self, e):
@@ -4605,9 +4533,6 @@ class SoftEdge(QWidget):
         page = b.win.current_scroll_area()
         if page is None:
             return
-        # Always draw: fit the strip to the page's CURRENT position and width, so it never shows rows at an old
-        # offset (ghost buttons) and never disappears while the window is dragged or resized. If the layout
-        # moved since it was made, ask for a fresh one (it replaces this a moment later).
         x, w = b.viewport_x(page), page.widget().width()
         if (x, w) != (bx, bw):
             b.schedule()
@@ -4639,10 +4564,10 @@ class Sidebar(QFrame):
         super().__init__()
         self.current = None
         self.accent = QColor(255, 255, 255)
-        self.edges = None  # (top, bottom) of the highlight right now
+        self.edges = None
         self.goal = None
         self.vel = [0.0, 0.0]
-        self.omega = (30.0, 30.0)  # spring stiffness of the (top, bottom) edge
+        self.omega = (30.0, 30.0)
         self.lead_k = 1
         self.last = 0.0
         self.fresh = False
@@ -4650,19 +4575,19 @@ class Sidebar(QFrame):
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.tick)
-        self.ping = 0.0  # 0 = dim, 1 = bright: the accent bar's looping pulse
+        self.ping = 0.0
         self.ping_anim = QVariantAnimation(self)
         self.ping_anim.setDuration(1700)
         self.ping_anim.setLoopCount(-1)
         self.ping_anim.setStartValue(0.0)
-        self.ping_anim.setKeyValueAt(0.18, 1.0)  # quick snap up...
-        self.ping_anim.setEndValue(0.0)           # ...then a long smooth fade back down
+        self.ping_anim.setKeyValueAt(0.18, 1.0)
+        self.ping_anim.setEndValue(0.0)
         self.ping_anim.valueChanged.connect(self._set_ping)
         self.ping_anim.start()
 
     def _set_ping(self, v):
         self.ping = float(v)
-        if self.edges is not None and self.current is not None:  # repaint just the strip holding the bar
+        if self.edges is not None and self.current is not None:
             top, bottom = self.edges
             self.update(QRect(int(self.current.x()), int(top) - 8, 40, int(bottom - top) + 16))
 
@@ -4675,7 +4600,7 @@ class Sidebar(QFrame):
         if self.current is None or old is None:
             self.update()
             return
-        top = int(min(old[0], edges[0])) - 2  # repaint only the strip the highlight crossed
+        top = int(min(old[0], edges[0])) - 2
         bottom = int(max(old[1], edges[1])) + 3
         self.update(QRect(0, top, self.width(), bottom - top))
 
@@ -4691,17 +4616,15 @@ class Sidebar(QFrame):
             return
         if goal[0] != self.goal[0]:
             down = goal[0] > self.edges[0]
-            self.lead_k = 1 if down else 0  # moving down: the bottom edge leads
-            self.omega = (31.0, 52.0) if down else (52.0, 31.0)  # the leading edge is stiffer: it stretches, then settles
+            self.lead_k = 1 if down else 0
+            self.omega = (31.0, 52.0) if down else (52.0, 31.0)
         self.goal = goal
         if not self.timer.isActive():
-            hz = self.screen().refreshRate() if self.screen() else 60.0  # tick at the display's rate
+            hz = self.screen().refreshRate() if self.screen() else 60.0
             self.timer.setInterval(max(4, int(1000 / max(hz, 30.0)) - 1))
             self.fresh = False
             self.last = time.monotonic() - 1 / 60
             self.timer.start()
-        # Move and paint the first frame right now, inside the click, so the pill reacts instantly instead of
-        # waiting for the page switch (which blocks the UI for a moment) to finish.
         self.tick()
         self.repaint()
 
@@ -4718,13 +4641,10 @@ class Sidebar(QFrame):
         pos = list(self.edges)
         lead, trail = self.lead_k, 1 - self.lead_k
         base = float(self.current.height())
-        wl, wt = 48.0, 38.0  # both critically damped (no wobble); the trailing edge is the softer one
+        wl, wt = 48.0, 38.0
         for _ in range(steps):
-            # the leading edge glides to the new item...
             self.vel[lead] += (-wl * wl * (pos[lead] - self.goal[lead]) - 2 * wl * self.vel[lead]) * h
             pos[lead] += self.vel[lead] * h
-            # ...and the trailing edge chases the leading edge (one item behind it), not the destination, so the
-            # stretch grows and shrinks as one continuous motion instead of two separate edges moving
             follow = pos[lead] - base if trail == 0 else pos[lead] + base
             self.vel[trail] += (-wt * wt * (pos[trail] - follow) - 2 * wt * self.vel[trail]) * h
             pos[trail] += self.vel[trail] * h
@@ -4736,7 +4656,7 @@ class Sidebar(QFrame):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if self.current is not None:  # layout moved the buttons: snap, don't animate
+        if self.current is not None:
             self.timer.stop()
             self.vel = [0.0, 0.0]
             self.edges = self.goal = (float(self.current.y()), float(self.current.y() + self.current.height()))
@@ -4750,13 +4670,13 @@ class Sidebar(QFrame):
             top, bottom = self.edges
             h = max(1.0, bottom - top)
             stretch = max(0.0, h - self.current.height())
-            inset = min(3.5, stretch * 0.04)  # jelly squash: the longer it stretches, the slimmer it gets
+            inset = min(3.5, stretch * 0.04)
             r = QRectF(self.current.x() + inset, top, self.current.width() - 2 * inset, h)
-            rc = 10 + min(5.0, stretch * 0.04)  # corners round off a little as it stretches
+            rc = 10 + min(5.0, stretch * 0.04)
             body = QPainterPath()
             body.addRoundedRect(r, rc, rc)
-            p.fillPath(body, QColor(BG))  # same colour as the main app background
-            line = QLinearGradient(0, r.top(), 0, r.bottom())  # hairline border, brighter on top
+            p.fillPath(body, QColor(BG))
+            line = QLinearGradient(0, r.top(), 0, r.bottom())
             line.setColorAt(0.0, QColor(255, 255, 255, 16))
             line.setColorAt(1.0, QColor(255, 255, 255, 6))
             p.setBrush(Qt.NoBrush)
@@ -4764,14 +4684,14 @@ class Sidebar(QFrame):
             p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rc, rc)
             ph = min(18.0 + stretch * 0.35, r.height() - 12)
             bar = QRectF(r.left() + 6, r.center().y() - ph / 2, 3, ph)
-            k = self.ping * self.ping * (3 - 2 * self.ping)  # smoothstep: no hard corners at the peak
-            for grow, alpha in ((5.0, 4 + 8 * k), (3.0, 8 + 14 * k), (1.5, 14 + 22 * k)):  # soft glow around the accent bar
+            k = self.ping * self.ping * (3 - 2 * self.ping)
+            for grow, alpha in ((5.0, 4 + 8 * k), (3.0, 8 + 14 * k), (1.5, 14 + 22 * k)):
                 glow = QPainterPath()
                 glow.addRoundedRect(bar.adjusted(-grow, -grow, grow, grow), 1.5 + grow, 1.5 + grow)
                 gc = QColor(self.accent)
                 gc.setAlpha(int(alpha))
                 p.fillPath(glow, gc)
-            pill = QPainterPath()  # accent pill on the left edge
+            pill = QPainterPath()
             pill.addRoundedRect(bar, 1.5, 1.5)
             pill_color = QColor(self.accent)
             pill_color.setAlpha(int(lerp(120, 255, k)))
@@ -4781,7 +4701,7 @@ class Sidebar(QFrame):
 class Kernel(QWidget):
     logged = Signal(str)
     popup_log = Signal(str)
-    tweak_progress = Signal(float, str)  # fraction (-1: only the text changes, -2: endless bar), text
+    tweak_progress = Signal(float, str)
     found = Signal(list)
     icon_ready = Signal(str, QImage)
     specs_ready = Signal(list, str)
@@ -4791,7 +4711,7 @@ class Kernel(QWidget):
     storage_ready = Signal(str, dict)
     scan_finished = Signal()
     drive_rescanned = Signal(str, dict)
-    uninstall_done = Signal(object, str)  # the button, its new text (from the uninstall worker thread)
+    uninstall_done = Signal(object, str)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
     monitor_finished = Signal(int, str)
@@ -4808,7 +4728,6 @@ class Kernel(QWidget):
         self.info_q, self.info_done, self.info_rows = queue.Queue(), queue.Queue(), {}
         self.info_deferred = []
         QTimer.singleShot(2000, self.flush_info)
-        # last known versions/sizes: rows show them straight away and the lookups below only refresh them
         self.info_cache_path = os.path.join(self.cfg.dir, "apps_info.json")
         self.info_dirty = False
         try:
@@ -4857,7 +4776,7 @@ class Kernel(QWidget):
         sl.setSpacing(4)
         logo = QLabel("Kernel")
         logo.setObjectName("h1")
-        if CUSTOM_TITLEBAR:  # the name lives in the title bar; keep the same room above the nav
+        if CUSTOM_TITLEBAR:
             sl.addSpacing(logo.sizeHint().height())
         else:
             sl.addWidget(logo)
@@ -4911,7 +4830,6 @@ class Kernel(QWidget):
         if not is_admin():
             self.logged.emit("Not running as administrator - admin tasks will fail.")
 
-    # ---- pinned download manager ----
 
     def build_overlay(self):
         self.overlay = Overlay(self)
@@ -4946,12 +4864,12 @@ class Kernel(QWidget):
         inner.setObjectName("dlinner")
         inner.setStyleSheet("#dlinner { background: transparent; }")
         self.dl_list = QVBoxLayout(inner)
-        self.dl_list.setContentsMargins(0, 0, 14, 0)  # keep rows (and their hover) clear of the scroll bar strip
+        self.dl_list.setContentsMargins(0, 0, 14, 0)
         self.dl_list.setSpacing(2)
         self.dl_list.addStretch()
         scroll.setWidget(inner)
         SmoothScroller(scroll)
-        self.dl_bar = IOSScrollBar(scroll, top=4, bottom=4, pill=(4, 6), strip=12)  # same pill as the pages, smaller
+        self.dl_bar = IOSScrollBar(scroll, top=4, bottom=4, pill=(4, 6), strip=12)
         pl.addWidget(scroll, 1)
         self.job_rows = []
         self.overlay.hide()
@@ -5055,7 +4973,7 @@ class Kernel(QWidget):
             for g, r in zip(self.grips, geo):
                 g.setGeometry(*r)
                 g.setVisible(full)
-            self.titlebar.schedule()  # real time: the blur under the bar follows every resize step
+            self.titlebar.schedule()
         self.raise_chrome()
 
     def resizeEvent(self, e):
@@ -5130,7 +5048,6 @@ class Kernel(QWidget):
         else:
             super().keyPressEvent(e)
 
-    # ---- navigation + page animation ----
 
     def nav(self, text, index, glyph, group):
         b = NavButton(text, GLYPH[glyph])
@@ -5162,7 +5079,7 @@ class Kernel(QWidget):
         if index == self.stack.currentIndex():
             return
         self.finish_anim()
-        self.pill.backdrop = None  # old page's blur would flash under the fade
+        self.pill.backdrop = None
         self.pill.update()
         self.stack.setCurrentIndex(index)
         if hasattr(self, "titlebar"):
@@ -5170,7 +5087,7 @@ class Kernel(QWidget):
         if index == APPS:
             self.flush_info()
         if index == APPS and time.time() - getattr(self, "info_stamp", 0) > 1800:
-            self.info_stamp = time.time()  # re-check versions/sizes when the page is opened (cache keeps it cheap)
+            self.info_stamp = time.time()
             for key in list(self.info_rows):
                 self.info_q.put(key)
         if index == GAMING:
@@ -5179,7 +5096,7 @@ class Kernel(QWidget):
             self.start_specs_scan()
             self.start_monitor()
         if index == STORAGE and not self.storage_scanned:
-            self.refresh_drives(False)  # first visit only (uses saved results if fresh); Rescan forces it
+            self.refresh_drives(False)
         if not hasattr(self, "page_cover"):
             self.page_cover = FadeCover(self.stack, BG)
             self.page_cover.anim.finished.connect(self.finish_anim)
@@ -5193,7 +5110,6 @@ class Kernel(QWidget):
         self.page_cover.stop()
         QTimer.singleShot(0, self.refresh_pill_backdrop)
 
-    # ---- icons ----
 
     def make_icon(self, key, domain, name):
         domain = domain or self.catalog_domain.get(key)
@@ -5243,7 +5159,7 @@ class Kernel(QWidget):
         while True:
             key = self.info_q.get()
             version, size, url = "", 0, ""
-            for attempt in range(3):  # a failed lookup (network blip) is retried instead of silently dropped
+            for attempt in range(3):
                 try:
                     version, size, url = apps.info(key)
                 except Exception:
@@ -5260,7 +5176,6 @@ class Kernel(QWidget):
             if isValid(w):
                 w.set_image(img)
 
-    # ---- pages ----
 
     def build_gaming(self):
         self.nvidia_control = None
@@ -5321,8 +5236,6 @@ class Kernel(QWidget):
         def make_input():
             edit = QLineEdit()
             edit.setAlignment(Qt.AlignCenter)
-            # same font as the value shown to its left (no font override: both use the app's text font),
-            # and the box is sized from that font so it fits a number like 1.00 or 100 snugly
             fm = edit.fontMetrics()
             edit.setFixedSize(fm.horizontalAdvance("0.00") + 30, fm.height() + 16)
             edit.setStyleSheet(
@@ -5693,7 +5606,7 @@ class Kernel(QWidget):
         for cat in SECTION_ORDER:
             page.section(cat)
             items = [t for t in visible if t[0] == cat and (t[3].__name__ not in ONE_SHOT or cat in INLINE)]
-            for _, name, desc, fn in sorted(items, key=lambda t: t[1].lower()):  # A-Z within the category
+            for _, name, desc, fn in sorted(items, key=lambda t: t[1].lower()):
                 if fn.__name__ in ONE_SHOT:
                     page.add(run_row(name, fn))
                     continue
@@ -5714,7 +5627,7 @@ class Kernel(QWidget):
         row = RunRow(name, next(t[2] for t in TASKS if t[3] is fn),
                      lambda _=False, n=name, f=fn: self.run_tasks([(n, f)]),
                      is_active(fn), warn=show_revert and fn.__name__ != "t_system_repair", show_revert=show_revert)
-        if fn.__name__ == "t_system_repair":  # DISM + SFC take a while: say so up front
+        if fn.__name__ == "t_system_repair":
             row.add_badge(PillLabel("May take a few minutes", (255, 152, 0), (255, 176, 66)))
         self.action_rows.append((row, fn))
         return row
@@ -5745,11 +5658,11 @@ class Kernel(QWidget):
         apps_label.setObjectName("section")
         apps_header.addWidget(apps_label)
         apps_header.addStretch()
-        self.apps_drive = ""  # "" = every drive, else a root like "D:\\"
+        self.apps_drive = ""
         self.drive_filter = FluentCombo()
         self.drive_filter.setFixedWidth(260)
         self.drive_filter.addItem("All drives", "")
-        self.drive_filter.setVisible(False)  # only shown when there is more than one drive
+        self.drive_filter.setVisible(False)
         self.drive_filter.activated.connect(self.on_apps_filter)
         self.sort_filter = SegmentedFilter([("Biggest", True), ("Smallest", False)],
                                           self.drive_filter.sizeHint().height())
@@ -5786,7 +5699,7 @@ class Kernel(QWidget):
 
         def work():
             self.drives_ready.emit(storage.drives())
-            self.models_ready.emit(storage.drive_models())  # the disk's own model name, a moment later
+            self.models_ready.emit(storage.drive_models())
         threading.Thread(target=work, daemon=True).start()
 
     def set_rescan_enabled(self, on):
@@ -5797,8 +5710,8 @@ class Kernel(QWidget):
         """Scan just this drive again (and refresh its usage); the other drives keep their saved results."""
         if root not in self.drive_rows:
             return
-        self.set_rescan_enabled(False)  # one scan at a time
-        self.drive_rows[root]["bar"].set_scanning(True)  # the bar sweeps until the new result lands
+        self.set_rescan_enabled(False)
+        self.drive_rows[root]["bar"].set_scanning(True)
 
         def work():
             storage.lower_priority()
@@ -5864,10 +5777,9 @@ class Kernel(QWidget):
             self.storage_apps = {}
             self.update_drive_filter(items)
             for root, label, free, total in items:
-                # title: the volume label and letter; second line: the disk's name; then the bar with used-of-total under it; buttons on the right
                 row = Row(f"{label} ({root[:2]})", self.drive_name(root))
                 row.text_col.setSpacing(4)
-                row.sub.setWordWrap(False)  # the whole disk name on one line
+                row.sub.setWordWrap(False)
                 row.sub.setTextFormat(Qt.PlainText)
                 row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
                 bar = Bar()
@@ -5878,19 +5790,18 @@ class Kernel(QWidget):
                 usage.setObjectName("muted")
                 usage.setStyleSheet("font-size: 14px;")
                 usage.setFixedWidth(320)
-                # the bar and its used-of-total line stack under the disk's name, in the same left-aligned column
                 meter = QWidget()
                 meter_lay = QVBoxLayout(meter)
-                meter_lay.setContentsMargins(0, 8, 0, 0)  # a little air between the disk's name and the bar
+                meter_lay.setContentsMargins(0, 8, 0, 0)
                 meter_lay.setSpacing(8)
                 meter_lay.addWidget(bar)
                 meter_lay.addWidget(usage)
                 row.text_col.addWidget(meter, 0, Qt.AlignLeft)
-                row.right.setSpacing(12)  # one gap between the two buttons
+                row.right.setSpacing(12)
                 rescan = Button("Rescan")
                 rescan.setCursor(Qt.PointingHandCursor)
                 rescan.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
-                rescan.setEnabled(False)  # on once the first scan of the page has finished
+                rescan.setEnabled(False)
                 rescan.clicked.connect(lambda _=False, r=root: self.rescan_drive(r))
                 row.right.addWidget(rescan)
                 manage = Button("Manage")
@@ -5910,7 +5821,7 @@ class Kernel(QWidget):
                 info["state"] = "scanning"
                 info["bar"].set_scanning(True)
             self.update_drive_row(root)
-        if cached:  # fresh saved results: no scan at all
+        if cached:
             for root in roots:
                 self.apply_usage(root, cached[root])
             self.render_apps()
@@ -5926,14 +5837,14 @@ class Kernel(QWidget):
             def load_apps():
                 storage.lower_priority()
                 try:
-                    apps_future.set_result(storage.app_items())  # unsized: each drive sizes its own apps from its walk
+                    apps_future.set_result(storage.app_items())
                 except Exception:
                     apps_future.set_result([])
             threading.Thread(target=load_apps, daemon=True).start()
             results = {}
 
             def scan(root):
-                if storage.is_removable(root):  # USB sticks etc.: usage bar only
+                if storage.is_removable(root):
                     res = {"root": [], "user": [], "categories": [], "apps": [], "skipped": True}
                 else:
                     try:
@@ -5941,8 +5852,8 @@ class Kernel(QWidget):
                     except Exception:
                         res = {"root": [], "user": [], "categories": [], "apps": [], "failed": True}
                 results[root] = res
-                self.storage_ready.emit(root, res)  # each drive shows up as soon as it finishes
-            with ThreadPoolExecutor(max(1, min(8, len(roots))), initializer=storage.lower_priority) as pool:  # drives scan side by side; storage caps the real thread count
+                self.storage_ready.emit(root, res)
+            with ThreadPoolExecutor(max(1, min(8, len(roots))), initializer=storage.lower_priority) as pool:
                 list(pool.map(scan, roots))
             if not any(r.get("failed") for r in results.values()):
                 storage.save_cache(cache_path, results)
@@ -5970,7 +5881,7 @@ class Kernel(QWidget):
             QTimer.singleShot(3000, reset)
             return
         owned = self.kernel_record(app)
-        if not owned:  # not installed by Kernel: the app's own uninstaller only, nothing else is touched
+        if not owned:
             btn.setText("Uninstall")
             subprocess.Popen(app["command"], shell=True)
             return
@@ -5980,15 +5891,15 @@ class Kernel(QWidget):
         def work():
             pkg, rec = owned
             try:
-                subprocess.run(app["command"], shell=True)  # the app's own uninstaller (it may open its window)
+                subprocess.run(app["command"], shell=True)
                 shown = {apps.norm(d) for d in rec["display"]}
                 deadline = time.time() + 180
-                while time.time() < deadline:  # some uninstallers hand over to a second process: wait for the entry to go
+                while time.time() < deadline:
                     if not any(apps.norm(n) in shown for n in apps.uninstall_names()):
                         break
                     time.sleep(1.5)
                 else:
-                    self.uninstall_done.emit(btn, "Uninstall")  # cancelled or still running: leave everything as it is
+                    self.uninstall_done.emit(btn, "Uninstall")
                     return
                 self.uninstall_done.emit(btn, "Cleaning up…")
                 apps.purge(pkg, rec["name"], app.get("location") or "")
@@ -6033,8 +5944,6 @@ class Kernel(QWidget):
         row = Row(app["name"], " · ".join(details))
         row.sub.setWordWrap(True)
         row.sub.setTextFormat(Qt.RichText)
-        # name -> publisher is 3px (it was 6), so the publisher and path chip ride a little closer to the name;
-        # publisher -> path chip is 10px (3 + 4 + 3)
         row.text_col.setSpacing(3)
         if openable:
             link = PathChip(loc)
@@ -6042,12 +5951,12 @@ class Kernel(QWidget):
             row.text_col.addSpacing(4)
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
             row.chip = link
-        row.title_row.insertWidget(1, PillLabel(kind, (160, 160, 166), (190, 190, 196)))  # one grey badge for every kind
+        row.title_row.insertWidget(1, PillLabel(kind, (160, 160, 166), (190, 190, 196)))
         bar = Bar()
         bar.setFixedHeight(8)
         bar.setFixedWidth(140)
         bar.track_color = BAR_TRACK_COLOR
-        bar.set_value(0.0)  # grows from empty to its share of the biggest app
+        bar.set_value(0.0)
         bar.set_segments([(max(app["size"] / top, 0.03), "#ffffff")])
         sz = QLabel(apps.human(app["size"]))
         sz.setStyleSheet("font-size: 15px;")
@@ -6202,7 +6111,7 @@ class Kernel(QWidget):
                 added = []
             record = self.cfg.kernel_installs.get(pkg_id, {"name": name, "display": []})
             record["display"] = sorted(set(record["display"]) | set(added))
-            if record["display"] or pkg_id in apps.NO_WINGET:  # portable apps have no Windows entry to record
+            if record["display"] or pkg_id in apps.NO_WINGET:
                 self.cfg.kernel_installs[pkg_id] = record
                 self.cfg.save()
         return ok
@@ -6239,12 +6148,12 @@ class Kernel(QWidget):
         rl.addSpacing(6)
         rl.addWidget(runtime)
         page.col.addWidget(rbox)
-        self.apps_list = QWidget()  # headers and rows of every category (or the A-Z list): rows never change parent
+        self.apps_list = QWidget()
         self.apps_list_layout = QVBoxLayout(self.apps_list)
         self.apps_list_layout.setContentsMargins(0, 2, 0, 0)
         self.apps_list_layout.setSpacing(2)
         page.col.addWidget(self.apps_list)
-        self.order_overlay = FadeOverlay(page.viewport())  # cross-fade between the old and new arrangement
+        self.order_overlay = FadeOverlay(page.viewport())
         self.runtime_group = (rbox, [("c++ redistributables visual runtime vcredist", runtime)])
         self.app_groups.append(self.runtime_group)
 
@@ -6257,7 +6166,7 @@ class Kernel(QWidget):
             hl.addWidget(label)
             return header
 
-        self.cat_groups = []  # (header, [(search text, row, name)]) per category, for switching the order
+        self.cat_groups = []
         for cat in dict.fromkeys(c[0] for c in apps.CATALOG):
             header = section_header(cat)
             self.apps_list_layout.addWidget(header)
@@ -6274,17 +6183,17 @@ class Kernel(QWidget):
                 items.append((f"{cat} {name} {pkg}".lower(), row, name))
             self.app_groups.append((header, [(hay, row) for hay, row, _ in items]))
             self.cat_groups.append((header, items))
-        self.az_header = section_header("All apps")  # shown instead of the category headers in A-Z mode
+        self.az_header = section_header("All apps")
         self.az_header.hide()
         page.col.addWidget(self.no_match)
         page.col.addStretch()
-        host = ApplicationsHost(page, self.search_box, self.order_filter)  # the order switch lives inside the search dock
+        host = ApplicationsHost(page, self.search_box, self.order_filter)
         self.apps_host = host
         return host
 
     def select_apps_order(self, mode):
         self.order_pending = mode
-        self.apps_host.dock.hold_backdrop(480)  # no blur capture during the glide and fade
+        self.apps_host.dock.hold_backdrop(480)
         self.switch_apps_order()
 
     def switch_apps_order(self):
@@ -6311,7 +6220,7 @@ class Kernel(QWidget):
         self.apps_order = mode
         lay = self.apps_list_layout
         while lay.count():
-            lay.takeAt(0)  # detaches the layout items; the widgets stay where they are
+            lay.takeAt(0)
         if mode == "az":
             everything = sorted((item for _, items in self.cat_groups for item in items), key=lambda it: it[2].lower())
             for header, _ in self.cat_groups:
@@ -6351,7 +6260,7 @@ class Kernel(QWidget):
 
         page.col.addSpacing(26)
         header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 16, 0)  # Copy all lines up with the buttons on other pages
+        header.setContentsMargins(0, 0, 16, 0)
         label = QLabel("Hardware")
         label.setObjectName("section")
         header.addWidget(label)
@@ -6387,7 +6296,7 @@ class Kernel(QWidget):
             self.specs_ready.emit(pairs, windows)
             self.updates_ready.emit(specs.check_updates())
         self.specs_scan = work
-        QTimer.singleShot(20000, self.start_specs_scan)  # idle fallback; opening the page starts it sooner
+        QTimer.singleShot(20000, self.start_specs_scan)
         return page
 
     def show_specs(self, pairs, windows):
@@ -6444,8 +6353,8 @@ class Kernel(QWidget):
         pl.addSpacing(16)
         self.log = LogView()
         self.log.setReadOnly(True)
-        self.log.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # the floating pill replaces it
-        self.log.viewport().setAutoFillBackground(False)  # transparent: scrolling repaints instead of blitting, which dragged the pill's pixels along
+        self.log.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.log.viewport().setAutoFillBackground(False)
         SmoothScroller(self.log)
         self.log_bar = IOSScrollBar(self.log, top=10, bottom=10)
         pl.addWidget(self.log, 1)
@@ -6453,8 +6362,8 @@ class Kernel(QWidget):
 
     def add_monitor(self, page):
         page.col.addSpacing(26)
-        head = QHBoxLayout()  # one pill carries the title and the status
-        head.setContentsMargins(12, 0, 16, 0)  # lines up with the left edge of the cards below
+        head = QHBoxLayout()
+        head.setContentsMargins(12, 0, 16, 0)
         self.monitor_status = StatusPill("Starting hardware sensors…")
         head.addWidget(self.monitor_status)
         head.addStretch()
@@ -6499,8 +6408,8 @@ class Kernel(QWidget):
         )
         for group, items in groups:
             label = page.section(group)
-            grid = FlowGrid(min_width=270, spacing=10)  # fills the row, wraps when the cards no longer fit
-            grid.setContentsMargins(13, 0, 16, 0)  # 16px on the right, like the rows on other pages
+            grid = FlowGrid(min_width=270, spacing=10)
+            grid.setContentsMargins(13, 0, 16, 0)
             for key, title in items:
                 card = MetricCard(title)
                 if key in METRIC_TIPS:
@@ -6539,7 +6448,7 @@ class Kernel(QWidget):
         base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
         candidates = [
             os.path.join(base, "monitor-helper", "kernel-monitor.exe"),
-            os.path.join(base, "monitor-helper", "out", "kernel-monitor.exe"),  # running from source
+            os.path.join(base, "monitor-helper", "out", "kernel-monitor.exe"),
             os.path.join(os.environ.get("TEMP", ""), "kernel-monitor-build", "kernel-monitor.exe"),
         ]
         return next((path for path in candidates if os.path.isfile(path)), None)
@@ -6693,7 +6602,7 @@ class Kernel(QWidget):
         load = number("gpuLoadPercent")
         fill("gpu_load", None if load is None else load / 100)
         fill("cpu_clock", None if clock is None or not clock_max else clock / clock_max)
-        peaks = self.__dict__.setdefault("clock_peak", {})  # no maximum from the sensors: scale to the highest seen
+        peaks = self.__dict__.setdefault("clock_peak", {})
         for card, key, max_key in (("gpu_clock", "gpuClockMHz", "gpuClockMaxMHz"),
                                    ("gpu_memory", "gpuMemoryClockMHz", "gpuMemoryClockMaxMHz")):
             value, top = number(key), number(max_key)
@@ -6771,7 +6680,6 @@ class Kernel(QWidget):
     def pawnio_installed():
         try:
             import winreg
-            # PawnIO's own uninstall entry (its driver service key can linger after an uninstall)
             winreg.CloseKey(winreg.OpenKey(
                 winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO",
                 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY))
@@ -6859,23 +6767,23 @@ class Kernel(QWidget):
         page.add(self.bug_row)
         self.bug_text = QPlainTextEdit()
         self.bug_text.setObjectName("bugText")
-        self.bug_text.setStyleSheet(  # app font (not the log's monospace), text inset to line up with the row text above
+        self.bug_text.setStyleSheet(
             f"QPlainTextEdit#bugText {{ font-family: '{QApplication.font().family()}'; font-size: 15px; "
             f"color: {TEXT}; padding: 12px 15px; border-radius: 14px; }}")
         self.bug_text.setPlaceholderText("What happened?")
         self.bug_text.setFixedHeight(120)
-        bug_wrap = QWidget()  # inset 16px each side so the box lines up with the text and button of the row above
+        bug_wrap = QWidget()
         bug_lay = QHBoxLayout(bug_wrap)
         bug_lay.setContentsMargins(16, 0, 16, 0)
         bug_lay.addWidget(self.bug_text)
-        page.col.addSpacing(12)  # room so the row's hover highlight never touches the box
+        page.col.addSpacing(12)
         page.add(bug_wrap)
         page.section("About")
         self.update_url = self.update_tag = self.update_file = ""
         self.update_job = None
         self.update_serial, self.update_pending = 0, False
         self.about_row = Row("Kernel", f"Version {VERSION}")
-        self.update_installs = bool(getattr(sys, "frozen", False))  # packaged app: update in place; from source: just download
+        self.update_installs = bool(getattr(sys, "frozen", False))
         self.update_label = "Update" if self.update_installs else "Download"
         self.update_download = Button(self.update_label)
         self.update_download.clicked.connect(self.on_update_download_clicked)
@@ -6886,7 +6794,7 @@ class Kernel(QWidget):
         self.update_bar.hide()
         self.about_row.text_col.addWidget(self.update_bar, 0, Qt.AlignLeft)
         self.about_row.right.addWidget(self.update_download)
-        if DONATE_URL:  # donating lives next to the update check: one tidy About row
+        if DONATE_URL:
             self.donate_button = Button("Donate")
             self.donate_button.setToolTip("100% optional. Kernel is free and always will be; donations help keep it going.")
             self.donate_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(DONATE_URL)))
@@ -6933,8 +6841,6 @@ class Kernel(QWidget):
     UPDATE_HEADERS = {"User-Agent": "Kernel-Updater", "Cache-Control": "no-cache", "Pragma": "no-cache"}
 
     def latest_from_redirect(self):
-        # fallback if the API is rate limited: github.com/<repo>/releases/latest redirects to the newest
-        # stable release (pre-releases are skipped by GitHub here)
         import urllib.request
         from urllib.parse import unquote
         req = urllib.request.Request(
@@ -6943,12 +6849,10 @@ class Kernel(QWidget):
         with apps._open(req, 5) as r:
             final = r.geturl()
         if "/releases/tag/" not in final:
-            raise LookupError("none")  # the repo answered, but has no published release
+            raise LookupError("none")
         return unquote(final.rsplit("/releases/tag/", 1)[1].split("?")[0])
 
     def latest_from_api(self):
-        # the most recently PUBLISHED release, pre-releases included. Tags are not compared by number: the
-        # version scheme has changed before, and an old high number must not hide the newest release.
         import urllib.request
         req = urllib.request.Request(
             f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30",
@@ -6963,7 +6867,7 @@ class Kernel(QWidget):
 
     def fetch_latest_release(self, serial):
         tags, error, none = [], "", False
-        for _ in range(2):  # retry once; networks time out now and then
+        for _ in range(2):
             for method in (self.latest_from_api, self.latest_from_redirect):
                 try:
                     tags.append(method())
@@ -7007,7 +6911,7 @@ class Kernel(QWidget):
                 data = json.loads(r.read().decode("utf-8"))
             exes = [a for a in data.get("assets", [])
                     if str(a.get("name", "")).lower().endswith(".exe") and a.get("browser_download_url")]
-            exes.sort(key=lambda a: kind not in str(a.get("name", "")).lower())  # the matching kind first
+            exes.sort(key=lambda a: kind not in str(a.get("name", "")).lower())
             if exes:
                 a = exes[0]
                 return a["browser_download_url"], os.path.basename(str(a["name"])), int(a.get("size") or 0)
@@ -7053,7 +6957,7 @@ class Kernel(QWidget):
         job = Job(f"Kernel {tag.lstrip('vV')} update", "download", fn=work)
         job.done_msg = "Downloaded"
         self.update_job = job
-        job.changed.connect(self.on_update_job_changed)  # bound method: runs on the UI thread
+        job.changed.connect(self.on_update_job_changed)
         self.update_download.setEnabled(False)
         self.update_bar.set_value(0)
         self.update_bar.setVisible(self.update_installs)
@@ -7085,11 +6989,10 @@ class Kernel(QWidget):
 
     def apply_update(self, path):
         """Replace the running app with the downloaded one and restart it."""
-        flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: outlives this process
+        flags = 0x00000008 | 0x00000200
         self.set_update_status("Installing update, Kernel will restart", "#4fd08a")
         try:
             if self.update_kind() == "setup":
-                # the installer closes and replaces the app, then starts it again (see [Run] in kernel.iss)
                 subprocess.Popen([path, "/VERYSILENT", "/NORESTART", "/NORESTARTAPPLICATIONS", "/SUPPRESSMSGBOXES"],
                                  creationflags=flags, close_fds=True)
             else:
@@ -7099,7 +7002,7 @@ class Kernel(QWidget):
                 old = exe + ".old"
                 if os.path.exists(old):
                     os.remove(old)
-                os.replace(exe, old)  # a running exe can be renamed, just not overwritten
+                os.replace(exe, old)
                 try:
                     shutil.move(path, new_exe)
                 except Exception:
@@ -7136,7 +7039,7 @@ class Kernel(QWidget):
             self.set_update_status("No release published yet")
         elif error or not tag:
             self.set_update_status("Couldn't reach the update server, try again")
-        elif tag.lstrip("vV").lower() != VERSION.lstrip("vV").lower():  # any different release is an update
+        elif tag.lstrip("vV").lower() != VERSION.lstrip("vV").lower():
             self.update_url, self.update_tag, self.update_file = url, tag, ""
             self.update_download.setText(self.update_label)
             self.update_download.setEnabled(True)
@@ -7177,7 +7080,7 @@ class Kernel(QWidget):
 
     def restart_app(self):
         self.cfg.save()
-        relaunch_as_admin()  # a new copy starts with the saved scale; this one closes
+        relaunch_as_admin()
         QApplication.instance().quit()
 
     def set_smooth(self, on):
@@ -7185,7 +7088,6 @@ class Kernel(QWidget):
         self.cfg.smooth_scroll = on
         self.cfg.save()
 
-    # ---- download manager ----
 
     def add_job_row(self, job):
         row = JobRow(job, self)
@@ -7205,7 +7107,6 @@ class Kernel(QWidget):
         self.jobs.save()
         self.dl_hint.setVisible(not self.job_rows)
 
-    # ---- settings ----
 
     def pick_dir(self):
         d = QFileDialog.getExistingDirectory(self, "Download location", self.cfg.download_dir)
@@ -7230,9 +7131,9 @@ class Kernel(QWidget):
             row.set_active(is_active(fn))
 
     def closeEvent(self, e):
-        self.hide()  # the window disappears right away; the cleanup below runs after it is gone
-        stop_running_tools()  # never leave a DISM/SFC running on its own: it would block the next repair
-        self.revert_display()  # unapplied previews are dropped so they don't outlive the app
+        self.hide()
+        stop_running_tools()
+        self.revert_display()
         self.save_applied_states()
         if not (self.isMaximized() or self.isFullScreen()):
             self.cfg.win_size = [self.width(), self.height()]
@@ -7249,7 +7150,7 @@ class Kernel(QWidget):
                 process = self.monitor_process
             if process is not None and process.poll() is None:
                 try:
-                    process.kill()  # no waiting for the helper to notice a closed pipe: that cost 1-2 s
+                    process.kill()
                 except OSError:
                     pass
         for j in self.jobs.jobs:
@@ -7260,18 +7161,15 @@ class Kernel(QWidget):
         if bytes(event_type) == b"windows_generic_MSG":
             raw = wintypes.MSG.from_address(int(message))
             m = raw.message
-            if m == 0x0231:  # WM_ENTERSIZEMOVE: a drag or resize started
+            if m == 0x0231:
                 WindowState.moving = True
-                self.titlebar.schedule(instant=True)  # blur matches the content right now, no fade-in
-            elif m == 0x0232:  # WM_EXITSIZEMOVE: it ended
+                self.titlebar.schedule(instant=True)
+            elif m == 0x0232:
                 WindowState.moving = WindowState.dragging = False
                 self.titlebar.schedule(instant=True)
-            elif m == 0x0046 and WindowState.dragging:  # WM_WINDOWPOSCHANGING while dragging the title bar
-                # Dragging must only move the window. Fractional display scaling can make the size wobble by
-                # a pixel or two on every step, which re-lays out every page and makes the content twitch
-                # left and right. Drop those wobbles (real size changes, like un-maximizing or snapping, pass).
+            elif m == 0x0046 and WindowState.dragging:
                 wp = WINDOWPOS.from_address(raw.lParam)
-                if not wp.flags & 0x0001:  # SWP_NOSIZE not already set
+                if not wp.flags & 0x0001:
                     rect = wintypes.RECT()
                     ctypes.windll.user32.GetWindowRect(wintypes.HWND(raw.hWnd), ctypes.byref(rect))
                     if (abs(wp.cx - (rect.right - rect.left)) <= 3 and abs(wp.cy - (rect.bottom - rect.top)) <= 3
@@ -7279,11 +7177,11 @@ class Kernel(QWidget):
                         wp.flags |= 0x0001
         if CUSTOM_TITLEBAR and bytes(event_type) == b"windows_generic_MSG":
             msg = wintypes.MSG.from_address(int(message))
-            if msg.message == 0x0083:  # WM_NCCALCSIZE: the client area is the whole window (no native caption)
+            if msg.message == 0x0083:
                 if msg.wParam and ctypes.windll.user32.IsZoomed(wintypes.HWND(msg.hWnd)):
                     params = NCCALCSIZE_PARAMS.from_address(msg.lParam)
                     gm = ctypes.windll.user32.GetSystemMetrics
-                    bx, by = gm(32) + gm(92), gm(33) + gm(92)  # sizeframe + padded border
+                    bx, by = gm(32) + gm(92), gm(33) + gm(92)
                     r = params.rgrc[0]
                     r.left += bx
                     r.right -= bx
@@ -7300,9 +7198,9 @@ class Kernel(QWidget):
             normal = self.size()
             screen = self.screen() or QApplication.primaryScreen()
             self.resize(screen.availableGeometry().size())
-            self.grab()  # lays out and renders every visible widget at full-screen size
+            self.grab()
             self.resize(normal)
-            self.grab()  # and back, so the first real paint is cheap too
+            self.grab()
         except Exception:
             pass
 
@@ -7320,8 +7218,6 @@ class Kernel(QWidget):
         if inner is not None and inner.layout() is not None:
             inner.layout().activate()
         if index != self.stack.currentIndex() and not WindowState.moving:
-            # Paint it once off-screen too: the first paint is what costs (glyph, gradient and image caches
-            # fill up), and doing it now means the first click on that page doesn't stall.
             page.resize(self.stack.size())
             page.grab()
         QTimer.singleShot(120, lambda: self.prepolish_pages(index + 1))
@@ -7345,23 +7241,22 @@ class Kernel(QWidget):
                 native_frame(int(self.winId()))
             except Exception:
                 pass
-        try:  # native dark title bar
+        try:
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 int(self.winId()), 20, ctypes.byref(ctypes.c_int(1)), 4)
         except Exception:
             pass
-        try:  # black native background brush: unpainted areas during the first maximize are black, not white
+        try:
             gdi, user = ctypes.windll.gdi32, ctypes.windll.user32
             gdi.CreateSolidBrush.restype = ctypes.c_void_p
             user.SetClassLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
             user.SetClassLongPtrW.restype = ctypes.c_void_p
             if not hasattr(self, "_bg_brush"):
                 self._bg_brush = gdi.CreateSolidBrush(0x000000)
-            user.SetClassLongPtrW(int(self.winId()), -10, self._bg_brush)  # GCLP_HBRBACKGROUND
+            user.SetClassLongPtrW(int(self.winId()), -10, self._bg_brush)
         except Exception:
             pass
 
-    # ---- tweaks ----
 
     def irreversible_names(self, operations):
         return [name for name, fn, target in operations if target and fn.__name__ in IRREVERSIBLE]
@@ -7397,7 +7292,7 @@ class Kernel(QWidget):
             log.progress = lambda fraction, text: self.tweak_progress.emit(-1.0 if fraction is None else float(fraction), str(text))
             for name, fn, target in operations:
                 log(f"== {'Apply ' if target else 'Revert '}{name}")
-                use_log(log, name)  # commands this tweak runs report their progress to the toast
+                use_log(log, name)
                 try:
                     if is_active(fn) == target:
                         log(f"Skipped {name}: already {'active' if target else 'inactive'}.")
@@ -7431,7 +7326,7 @@ class Kernel(QWidget):
         self.show_result(title, text, "failed" not in text.lower())
 
     def open_log(self):
-        if self.result_popup.ok is not None:  # a running operation keeps its badge and progress bar up
+        if self.result_popup.ok is not None:
             self.result_popup.dismiss()
         self.goto(ACTIVITY)
 
@@ -7457,7 +7352,6 @@ if __name__ == "__main__":
     if not is_admin():
         relaunch_as_admin()
         sys.exit()
-    # own AppUserModelID so the taskbar shows kernel's icon instead of python's
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("kernel.app")
     UI_SCALE = Config().ui_scale
     if abs(UI_SCALE - 1.0) > 0.001:
@@ -7475,7 +7369,6 @@ if __name__ == "__main__":
             fid = QFontDatabase.addApplicationFont(os.path.join(fdir, fn))
             if fid >= 0:
                 loaded += QFontDatabase.applicationFontFamilies(fid)
-        # drop Allo (https://allo.joshpuckett.me, OFL) into the fonts folder and it is used automatically
         allo = [f for f in loaded if f.lower().startswith("allo") and "oblique" not in f.lower()]
         if allo:
             family = allo[0]
@@ -7493,13 +7386,12 @@ if __name__ == "__main__":
     _t0 = time.perf_counter()
     w = Kernel()
     _t1 = time.perf_counter()
-    w.start_monitor()  # the sensor helper needs a couple of seconds to start; run it while the UI finishes loading
+    w.start_monitor()
     w.prewarm_layout()
     _t2 = time.perf_counter()
     w.show()
-    # Warm up the Specifications page in the background so it already has data when it is opened.
     QTimer.singleShot(300, w.start_specs_scan)
-    if os.environ.get("KERNEL_PROFILE"):  # run with KERNEL_PROFILE=1 to see where launch time goes
+    if os.environ.get("KERNEL_PROFILE"):
         print(f"startup: build UI {_t1 - _t0:.2f}s, prewarm layout {_t2 - _t1:.2f}s, show {time.perf_counter() - _t2:.2f}s",
               file=sys.stderr)
     code = app.exec()
@@ -7508,4 +7400,4 @@ if __name__ == "__main__":
             stream.flush()
         except (AttributeError, OSError, ValueError):
             pass
-    os._exit(code)  # settings are already saved; skips waiting on worker threads and interpreter teardown
+    os._exit(code)

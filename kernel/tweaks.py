@@ -12,7 +12,7 @@ import time
 import winreg
 
 HKCU, HKLM = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
-NOWIN = 0x08000000  # CREATE_NO_WINDOW
+NOWIN = 0x08000000
 
 
 def set_reg(root, path, name, value):
@@ -20,7 +20,7 @@ def set_reg(root, path, name, value):
         winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, value)
 
 
-CURRENT = {"log": None, "label": ""}  # what is running right now, so every command can report its progress
+CURRENT = {"log": None, "label": ""}
 
 
 def use_log(log, label=""):
@@ -36,12 +36,12 @@ def _progress_hooks():
     label = CURRENT["label"] or "Working"
     began, state = time.monotonic(), {"pct": -1.0}
 
-    def on_percent(pct):  # the tool prints its own percentage (DISM and SFC do): show the real thing
+    def on_percent(pct):
         if abs(pct - state["pct"]) >= 0.5:
             state["pct"] = pct
             progress(pct / 100, f"{label} · {pct:.0f}%")
 
-    def on_wait(silent):  # no percentage at all and not finished after a couple of seconds: an endless bar
+    def on_wait(silent):
         took = int(time.monotonic() - began)
         if state["pct"] < 0 and took >= 2:
             progress(-2.0, f"{label} · working · {took // 60}:{took % 60:02d}")
@@ -132,7 +132,7 @@ def t_onedrive(log):
         shutil.rmtree(os.path.expandvars(d), ignore_errors=True)
     home = os.path.expandvars(r"%USERPROFILE%\OneDrive")
     try:
-        os.rmdir(home)  # only succeeds when empty, so user files are never deleted
+        os.rmdir(home)
     except OSError:
         if os.path.isdir(home):
             log("Kept your OneDrive folder because it still contains files.")
@@ -148,7 +148,6 @@ def t_onedrive(log):
     log("OneDrive removed. This cannot be undone.")
 
 
-# (display name, package name)
 BLOAT_APPS = [
     ("Sticky Notes", "Microsoft.MicrosoftStickyNotes"),
     ("Sound Recorder", "Microsoft.WindowsSoundRecorder"),
@@ -218,7 +217,7 @@ def t_clear_start(log):
         raise RuntimeError("assets\\start2.bin is missing from the app files.")
     target = os.path.join(START_STATE_DIR, "start2.bin")
     if os.path.isfile(target) and not os.path.isfile(target + ".bak"):
-        shutil.copy2(target, target + ".bak")  # keeps the original layout so it can be restored by hand
+        shutil.copy2(target, target + ".bak")
     run(["taskkill", "/F", "/IM", "StartMenuExperienceHost.exe"])
     time.sleep(1)
     shutil.copyfile(template, target)
@@ -354,14 +353,11 @@ def _get_all_ultimate_performance_plans():
     lines = output.split('\n')
 
     for i, line in enumerate(lines):
-        # Look for lines containing the plan name in parentheses
         if '(Ultimate Performance)' in line:
-            # Extract GUID which should be in this line or nearby
-            # Format: "Power Scheme GUID: {GUID}  (Plan Name)"
             match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", line, re.IGNORECASE)
             if match:
                 guid = match.group(1)
-                if guid not in plans:  # Avoid duplicates
+                if guid not in plans:
                     plans.append(guid)
 
     return plans
@@ -369,11 +365,9 @@ def _get_all_ultimate_performance_plans():
 
 def t_power(log):
     """Activate Ultimate Performance power plan without creating duplicates."""
-    # First, get list of ALL existing Ultimate Performance plans
     existing_plans = _get_all_ultimate_performance_plans()
 
     if existing_plans:
-        # Try each existing plan until one works
         for plan_guid in existing_plans:
             result = subprocess.run(["powercfg", "/setactive", plan_guid],
                                   capture_output=True, text=True, creationflags=NOWIN, shell=False)
@@ -381,7 +375,6 @@ def t_power(log):
                 log("Ultimate Performance power plan activated.")
                 return
 
-    # No existing plans or all failed - try standard GUID
     ultimate = "e9a42b02-d5df-448d-aa00-03f14749eb61"
     result = subprocess.run(["powercfg", "/setactive", ultimate],
                           capture_output=True, text=True, creationflags=NOWIN, shell=False)
@@ -389,7 +382,6 @@ def t_power(log):
         log("Ultimate Performance power plan activated.")
         return
 
-    # If standard GUID doesn't exist, create it
     log("Ultimate Performance plan not found, creating...")
     result = subprocess.run(["powercfg", "/duplicatescheme", ultimate],
                           capture_output=True, text=True, creationflags=NOWIN, shell=False)
@@ -482,8 +474,8 @@ def t_sounds(log):
 
 
 STICKY_OFF = 58
-STICKY_MASK = 0x4 | 0x20 | 0x40 | 0x80 | 0x100  # shortcut, taskbar icon, sound, lock, two-keys-off
-STICKY_ICON = 0x20  # the taskbar icon stays on
+STICKY_MASK = 0x4 | 0x20 | 0x40 | 0x80 | 0x100
+STICKY_ICON = 0x20
 
 
 def _flags(path):
@@ -505,8 +497,6 @@ def _sticky_all_off():
 
 def t_sticky_keys(log):
     key = r"Control Panel\Accessibility"
-    # Sticky keys flags 58 = the Settings page with everything off except the taskbar icon:
-    # shortcut off, lock-on-double-press off, turn-off-on-two-keys off, sound off, icon on
     set_str(HKCU, key + r"\StickyKeys", "Flags", str(STICKY_OFF))
     set_str(HKCU, key + r"\ToggleKeys", "Flags", "58")
     set_str(HKCU, key + r"\Keyboard Response", "Flags", "122")
@@ -551,7 +541,7 @@ SYSTEM_REPAIR_STEPS = (
 ERROR_SUCCESS_REBOOT_REQUIRED = 3010
 
 
-RUNNING_TOOLS = set()  # console tools this app started and is waiting for (DISM, SFC)
+RUNNING_TOOLS = set()
 
 
 def stop_running_tools():
@@ -663,13 +653,13 @@ def t_system_repair(log):
     total = len(SYSTEM_REPAIR_STEPS)
     results = []
     restart_needed = False
-    progress = getattr(log, "progress", None)  # (overall fraction, text) for the progress bar, if the caller shows one
+    progress = getattr(log, "progress", None)
     interrupted = os.path.exists(REPAIR_MARKER)
     _stop_leftover_tools(log)
     if interrupted:
         _reset_servicing(log)
     os.makedirs(os.path.dirname(REPAIR_MARKER), exist_ok=True)
-    open(REPAIR_MARKER, "w").close()  # stays behind if the app is closed mid-repair; removed when a run finishes
+    open(REPAIR_MARKER, "w").close()
     for number, (label, cmd) in enumerate(SYSTEM_REPAIR_STEPS, 1):
         if restart_needed:
             results.append((label, "SKIPPED (restart first)"))
@@ -685,7 +675,7 @@ def t_system_repair(log):
                 progress(None, f"Step {number}/{total} · {label} · {where} · {took // 60}:{took % 60:02d}")
 
         def on_percent(pct, number=number, label=label, seen=seen):
-            if progress and abs(pct - seen["shown"]) >= 0.5:  # not for every tiny step
+            if progress and abs(pct - seen["shown"]) >= 0.5:
                 seen["shown"] = pct
                 progress((number - 1 + pct / 100) / total, f"Step {number}/{total} · {label} · {pct:.0f}%")
             milestone = int(pct // 10) * 10
@@ -753,7 +743,6 @@ POWER_KEY = r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes"
 
 
 def _active_power():
-    # read the active plan from the registry (instant); fall back to powercfg only if that fails
     try:
         guid = _reg(HKLM, POWER_KEY, "ActivePowerScheme")
         if guid:
@@ -766,7 +755,6 @@ def _active_power():
     except OSError:
         pass
     active_scheme = run(["powercfg", "/getactivescheme"]).lower()
-    # Check for standard GUID or any Ultimate Performance plan name
     return "e9a42b02-d5df-448d-aa00-03f14749eb61" in active_scheme or "ultimate performance" in active_scheme
 
 
@@ -888,12 +876,10 @@ def revert_tweak(fn, log):
     elif name == "t_telemetry":
         set_reg(HKLM, r"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry", 1)
     elif name == "t_power":
-        # Switch to High Performance first
         out = run(["powercfg", "/setactive", "SCHEME_HIGH_PERFORMANCE"])
         if out and "error" in out.lower():
             log(f"Warning switching to High Performance: {out[-100:]}")
 
-        # Delete ALL Ultimate Performance plans
         plans = _get_all_ultimate_performance_plans()
         for plan in plans:
             run(["powercfg", "/delete", plan])
@@ -924,7 +910,7 @@ def revert_tweak(fn, log):
             raise RuntimeError("Notepad is open. Close Notepad completely, then revert this tweak again.")
         if not _notepad_restore():
             log("No saved Notepad settings backup; Notepad will recreate its defaults.")
-        _delete_reg(HKLM, r"SOFTWARE\Policies\WindowsNotepad", "DisableAIFeatures")  # left by older versions
+        _delete_reg(HKLM, r"SOFTWARE\Policies\WindowsNotepad", "DisableAIFeatures")
     elif name == "t_mouse_accel":
         for value, data in (("MouseSpeed", "1"), ("MouseThreshold1", "6"), ("MouseThreshold2", "10")):
             set_str(HKCU, r"Control Panel\Mouse", value, data)
@@ -1067,7 +1053,7 @@ def t_mactype(log):
     log(f"MacType profile set to {os.path.splitext(os.path.basename(prof))[0]}; tray app started and added to startup.")
 
 
-WINRT_INT32, WINRT_STRING = 100000004, 100000012  # registry types used by packaged-app settings.dat
+WINRT_INT32, WINRT_STRING = 100000004, 100000012
 NOTEPAD_FONT = {"FontFamily": "Consolas", "FontSize": 14, "FontStyle": "Regular"}
 NOTEPAD_SETTINGS_DIR = r"%LOCALAPPDATA%\Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\Settings"
 NOTEPAD_BACKUP_DIR = r"%LOCALAPPDATA%\kernel\notepad-settings-backup"
@@ -1172,7 +1158,7 @@ def _active_notepad():
                     shutil.copyfileobj(a, b)
             current = _notepad_values(os.path.join(tmp, "settings.dat"))
         except PermissionError:
-            return _notepad_state[0]  # Windows locks the file while Notepad is open
+            return _notepad_state[0]
         except OSError:
             return False
     def matches(name, value):
@@ -1304,7 +1290,6 @@ def _npi_import(exe, nip):
 
 
 def _nvidia_defaults_nip():
-    # Same settings as profile.nip, with every value set back to the driver default (0)
     import re
     import sys
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -1343,15 +1328,11 @@ def _revert_nvidia_profile(log):
         os.remove(NVIDIA_MARKER)
 
 
-# Run-once actions shown as buttons instead of toggles
 ONE_SHOT = {"t_temp", "t_system_repair", "t_nvidia_cache"}
-# Tweaks whose state cannot be read back cheaply: Apply stays clickable (it just imports again)
 ALWAYS_APPLY = {"t_nvidia_profile"}
 
-# Tweaks with no way back; the UI warns before applying and disables Revert
 IRREVERSIBLE = {"t_onedrive", "t_remove_apps", "t_clear_start"}
 
-# (section, title, description, function)
 TASKS = [
     ("Privacy", "Remove Bing from search", "Removes Bing results when searching for items on your PC via start menu and search", t_bing),
     ("Privacy", "Disable ads & suggestions", "Tips, suggested apps and advertising ID", t_ads),

@@ -13,8 +13,8 @@ import winreg
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 
-NOWIN = 0x08000000  # CREATE_NO_WINDOW
-BELOW_NORMAL = 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS
+NOWIN = 0x08000000
+BELOW_NORMAL = 0x00004000
 MIN_APP_BYTES = 50 * 1024 ** 2
 GAME_DIRS = ("\\steamapps\\", "\\epic games\\", "\\gog galaxy\\games\\", "\\gog games\\", "\\riot games\\",
              "\\xboxgames\\", "\\ubisoft game launcher\\games\\", "\\ea games\\", "\\origin games\\",
@@ -96,7 +96,7 @@ def lower_priority():
     """Background mode for the calling thread: low CPU and low disk priority, so the UI stays smooth."""
     try:
         k = ctypes.windll.kernel32
-        k.SetThreadPriority(k.GetCurrentThread(), 0x00010000)  # THREAD_MODE_BACKGROUND_BEGIN
+        k.SetThreadPriority(k.GetCurrentThread(), 0x00010000)
     except Exception:
         pass
 
@@ -142,9 +142,9 @@ def save_cache(path, drives):
 _POOL = None
 _POOL_LOCK = threading.Lock()
 CPUS = os.cpu_count() or 4
-KEEP_DEPTH = 4  # folders up to this many levels under a drive root keep their own size (deeper ones count into them)
-_SLOTS = threading.BoundedSemaphore(3)  # most folder tasks running at once, over every drive: more starves the UI of the GIL
-BUSY, REST = 0.002, 0.002  # a scan thread works at most BUSY seconds, then sleeps REST so the UI thread gets the GIL
+KEEP_DEPTH = 4
+_SLOTS = threading.BoundedSemaphore(3)
+BUSY, REST = 0.002, 0.002
 _SWITCH = [0, 0.005]
 _SWITCH_LOCK = threading.Lock()
 
@@ -166,7 +166,7 @@ class _responsive:
             if not _SWITCH[0]:
                 sys.setswitchinterval(_SWITCH[1])
 
-_MOUNT_POINT_TAG = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT: junctions and folders a volume is mounted on
+_MOUNT_POINT_TAG = 0xA0000003
 
 
 def _pool():
@@ -207,12 +207,12 @@ def _has_seek_penalty(root):
                                       wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
         k.DeviceIoControl.restype = wintypes.BOOL
         k.CloseHandle.argtypes = [wintypes.HANDLE]
-        handle = k.CreateFileW("\\\\.\\" + root[:2], 0, 3, None, 3, 0, None)  # no access rights: just ask about the device
+        handle = k.CreateFileW("\\\\.\\" + root[:2], 0, 3, None, 3, 0, None)
         if handle in (None, ctypes.c_void_p(-1).value):
             handle = None
             return None
-        query, out, got = Query(7, 0), Descriptor(), wintypes.DWORD()  # StorageDeviceSeekPenaltyProperty, standard query
-        ok = k.DeviceIoControl(handle, 0x002D1400, ctypes.byref(query), ctypes.sizeof(query),  # IOCTL_STORAGE_QUERY_PROPERTY
+        query, out, got = Query(7, 0), Descriptor(), wintypes.DWORD()
+        ok = k.DeviceIoControl(handle, 0x002D1400, ctypes.byref(query), ctypes.sizeof(query),
                                ctypes.byref(out), ctypes.sizeof(out), ctypes.byref(got), None)
         return bool(out.IncursSeekPenalty) if ok else None
     except Exception:
@@ -244,7 +244,7 @@ def size_of(path):
                 for e in it:
                     count += 1
                     if not count % 256 and time.perf_counter() - last > BUSY:
-                        time.sleep(REST)  # hand the GIL to the UI thread
+                        time.sleep(REST)
                         last = time.perf_counter()
                     try:
                         if e.is_symlink():
@@ -266,9 +266,9 @@ class _Node:
 
     def __init__(self, path, depth, parent):
         self.path, self.depth, self.parent = path, depth, parent
-        self.total = 0   # bytes of this folder's own files (and everything below KEEP_DEPTH); children are added at the end
-        self.kids = []   # tracked sub-folders
-        self.files = []  # [(path, bytes)] files directly in this folder (only the biggest ones, below the drive root)
+        self.total = 0
+        self.kids = []
+        self.files = []
 
 
 class DriveTree:
@@ -299,7 +299,7 @@ class DriveTree:
                 t.start()
             for t in threads:
                 t.join()
-        for n in reversed(self._nodes):  # a child always comes after its parent in the list
+        for n in reversed(self._nodes):
             if n.parent is not None:
                 n.parent.total += n.total
         self._index = {_norm(n.path): n for n in self._nodes}
@@ -356,13 +356,13 @@ class DriveTree:
         stack = [(path, depth)]
         while stack:
             cur, d = stack.pop()
-            tracked = d < KEEP_DEPTH  # sub-folders of this folder get their own node and task
+            tracked = d < KEEP_DEPTH
             try:
                 with os.scandir(cur) as it:
                     for e in it:
                         seen += 1
                         if not seen % 256 and time.perf_counter() - last > BUSY:
-                            time.sleep(REST)  # hand the GIL to the UI thread
+                            time.sleep(REST)
                             last = time.perf_counter()
                         try:
                             if e.is_symlink():
@@ -390,7 +390,7 @@ class DriveTree:
                             pass
             except OSError:
                 pass
-            if self._idle and len(stack) > 1:  # someone has run dry: give away the older (bigger) half
+            if self._idle and len(stack) > 1:
                 give, stack = stack[:len(stack) // 2], stack[len(stack) // 2:]
                 for p, dd in give:
                     self._push(p, dd, node)
@@ -461,12 +461,10 @@ def _reg_value(key, name):
         return None
 
 
-# Publishers whose name gives a game away (matched as plain text inside the publisher field).
 GAME_PUBLISHERS = ("psyonix", "games", "gaming", "interactive", "entertainment", "studios", "valve", "electronic arts",
                    "activision", "blizzard", "ubisoft", "rockstar", "bethesda", "cd projekt", "bandai", "square enix",
                    "capcom", "sega", "konami", "take-two", "bungie", "mojang", "wargaming", "gaijin", "nexon",
                    "hoyoverse", "mihoyo", "supercell")
-# Game stores, launchers and helper software: never shown as a game, whoever published them.
 NOT_GAMES = re.compile(r"\b(launcher|battle\.net|ea app|gog galaxy|ubisoft connect|origin|xbox|client|steam|"
                        r"redistributable|runtime|easyanticheat|battleye)\b", re.I)
 
@@ -671,7 +669,7 @@ def _steam_apps():
             except (OSError, AttributeError):
                 continue
             if not os.path.isdir(os.path.join(folder, "common", install)):
-                continue  # folder was deleted or moved by hand: stale manifest, skip it
+                continue
             size = re.search(r'"SizeOnDisk"\s+"(\d+)"', text)
             out.append({"name": name.replace("\\\\", "\\"), "publisher": "Steam",
                         "location": os.path.join(folder, "common", install), "estimate": int(size.group(1)) if size else 0,
@@ -682,7 +680,7 @@ def _steam_apps():
 def app_items():
     """Installed desktop apps, Steam games and Store apps, without sizes: list of dicts."""
     with ThreadPoolExecutor(1) as ex:
-        store = ex.submit(_appx_apps)  # PowerShell takes seconds: run it while the registry is read
+        store = ex.submit(_appx_apps)
         items = _registry_apps() + _steam_apps()
         return items + store.result()
 
@@ -690,7 +688,7 @@ def app_items():
 def _known_size(it, tree):
     """The size when it is free to get (a store figure, or the drive walk already measured it), else None."""
     if it.get("trusted") and it["estimate"]:
-        return it["estimate"]  # Steam already reports each game's size: no need to walk those huge folders
+        return it["estimate"]
     if not it["location"]:
         return it["estimate"]
     return tree.size(it["location"]) if tree is not None else None
@@ -720,20 +718,19 @@ def _finalize(items, sizes):
     kept, seen = [], set()
     for it, size in sorted(zip(items, sizes), key=lambda p: p[1], reverse=True):
         key = _norm(it["location"]) if it["location"] else None
-        if size < MIN_APP_BYTES or (key and key in seen):  # apps with no known folder never count as duplicates
+        if size < MIN_APP_BYTES or (key and key in seen):
             continue
         seen.add(key)
         it["size"] = size
         it["game"] = _in_dirs(it["location"], launch) or _is_game(it["name"], it["location"], it["publisher"]) or "\\xboxgames\\" in f"{it['location']}\\".lower()
         kept.append(it)
-    # Drop apps that merely contain other listed apps (a launcher holding its games, for example).
     inside = {_norm(it["location"]) + "\\": it["size"] for it in kept if it["location"]}
     result = []
     for it in kept:
         mine = _norm(it["location"]) + "\\" if it["location"] else None
         if mine:
             inner = sum(sz for p, sz in inside.items() if p != mine and p.startswith(mine))
-            if inner and inner >= 0.6 * it["size"]:  # mostly other listed apps: a launcher and its games
+            if inner and inner >= 0.6 * it["size"]:
                 continue
         result.append(it)
     return result
@@ -784,10 +781,6 @@ def categorize(root, entries, apps, used):
             moved = min(app["size"], cats[source])
             cats[source] -= moved
             cats[target] += moved
-    # Locked files and protected folders cannot be read; they are system reserved space. The reverse also
-    # happens: a folder walk counts every hard link (the Windows component store, WinSxS, is full of them)
-    # as a separate file, so Windows reads bigger than it is. Trim that surplus from System so the
-    # categories never add up to more than the drive actually uses.
     cats["System"] = max(0, cats["System"] + used - sum(cats.values()))
     return [(name, cats[name]) for name in CATEGORIES if cats[name] > 0]
 
@@ -803,11 +796,11 @@ def analyze(root, apps=None):
     drive = os.path.splitdrive(root)[0].upper()
     profile = os.path.expanduser("~")
     if os.path.splitdrive(profile)[0].upper() == drive:
-        kids = tree.children(profile)  # already measured by the drive walk
+        kids = tree.children(profile)
         result["user"] = sorted(kids, key=lambda r: r[1], reverse=True)[:10] if kids is not None else largest(profile, 10)
     try:
         total, used, _ = shutil.disk_usage(root)
-        if callable(apps):  # lazy: lets the folder scan overlap with the installed-apps lookup
+        if callable(apps):
             apps = apps()
         elif apps is None:
             apps = app_items()
@@ -815,7 +808,7 @@ def analyze(root, apps=None):
         total, used, apps = 0, sum(r[1] for r in entries), []
     system_drive = os.path.splitdrive(os.environ.get("SystemRoot", "C:\\Windows"))[0].upper()
     here = [a for a in apps if (os.path.splitdrive(a["location"])[0].upper() if a["location"] else system_drive) == drive]
-    if not all("size" in a for a in here):  # unsized list from app_items(): size just this drive's apps
+    if not all("size" in a for a in here):
         here = _finalize(here, _sizes(here, tree))
     result["categories"] = categorize(root, entries, [a for a in here if a["location"]], used)
     result["apps"] = here[:15]

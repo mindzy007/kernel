@@ -4,7 +4,7 @@ import json
 import subprocess
 from ctypes import wintypes
 
-NOWIN = 0x08000000  # CREATE_NO_WINDOW
+NOWIN = 0x08000000
 
 SCRIPT = r"""
 $ErrorActionPreference = 'SilentlyContinue'
@@ -114,18 +114,18 @@ def _displays(models=None):
             if not user32.EnumDisplayDevicesW(None, i, ctypes.byref(dev), 0):
                 break
             i += 1
-            if not dev.StateFlags & 0x1:  # not attached to the desktop
+            if not dev.StateFlags & 0x1:
                 continue
             mode = _DEVMODE()
             mode.dmSize = ctypes.sizeof(mode)
-            if not user32.EnumDisplaySettingsW(dev.DeviceName, -1, ctypes.byref(mode)):  # -1 = current mode
+            if not user32.EnumDisplaySettingsW(dev.DeviceName, -1, ctypes.byref(mode)):
                 continue
             mon = _DISPLAY_DEVICE()
             mon.cb = ctypes.sizeof(mon)
             name = ""
             if user32.EnumDisplayDevicesW(dev.DeviceName, 0, ctypes.byref(mon), 0):
                 name = _clean(mon.DeviceString)
-                parts = mon.DeviceID.split("\\")  # MONITOR\AUS27A1\{guid}\0001
+                parts = mon.DeviceID.split("\\")
                 edid_name = models.get(parts[1].upper()) if len(parts) > 1 else None
                 if edid_name and (not name or name.lower().startswith("generic")):
                     name = edid_name
@@ -182,7 +182,7 @@ def collect():
     gpus = _list(data.get("gpu"))
     models = {}
     for m in _list(data.get("mon")):
-        parts = str(m.get("id") or "").split("\\")  # DISPLAY\AUS27A1\5&...
+        parts = str(m.get("id") or "").split("\\")
         if len(parts) > 1 and _clean(m.get("name")):
             models[parts[1].upper()] = _clean(m.get("name"))
     displays = _displays(models)

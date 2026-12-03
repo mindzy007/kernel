@@ -17,7 +17,7 @@ import time
 import urllib.request
 from urllib.parse import unquote, urlparse
 
-NOWIN = 0x08000000  # CREATE_NO_WINDOW
+NOWIN = 0x08000000
 
 
 def _ssl_context():
@@ -38,10 +38,8 @@ _SSL = _ssl_context()
 def _open(req, timeout=30):
     return urllib.request.urlopen(req, timeout=timeout, context=_SSL)
 
-# Apps with no winget package: a stable publisher link that redirects to the current installer
 DIRECT = {"UniversalAudio.UAConnect": "https://www.uaudio.com/apps/uaconnect/win/installer"}
 
-# (category, display name, winget id, website used for the icon)
 CATALOG = [
     ("Browsers", "Google Chrome", "Google.Chrome", "chrome.google.com"),
     ("Browsers", "Mozilla Firefox", "Mozilla.Firefox", "firefox.com"),
@@ -232,7 +230,7 @@ def _github_manifest(pkg_id):
             "home": None}
 
 
-_latest_memo = {}  # pkg_id -> (time, result): Info, Download and Install all ask within moments of each other
+_latest_memo = {}
 
 
 def _latest_ddu():
@@ -245,7 +243,7 @@ def _latest_ddu():
         return {}
     version = max(found, key=_version_key)
     url = f"https://www.wagnardsoft.com/DDU/download/DDU%20v{version}_setup.exe"
-    if remote_size(url) < 100 * 1024:  # the file is not where expected: let winget answer instead
+    if remote_size(url) < 100 * 1024:
         return {}
     return {"url": url, "version": version, "sha": None, "type": "exe", "home": "https://www.wagnardsoft.com"}
 
@@ -282,10 +280,9 @@ def _latest_cleartype_tuner():
     return {}
 
 
-# Apps whose winget manifest lags (or does not exist): the version is read from the publisher instead
 LATEST = {"Wagnardsoft.DisplayDriverUninstaller": _latest_ddu, "Nvidia.NvidiaApp": _latest_nvidia_app,
           "bp2008.BetterClearTypeTuner": _latest_cleartype_tuner}
-NO_WINGET = {"Nvidia.NvidiaApp", "bp2008.BetterClearTypeTuner"}  # no winget package at all, so winget is never a fallback
+NO_WINGET = {"Nvidia.NvidiaApp", "bp2008.BetterClearTypeTuner"}
 
 
 def _resolve_latest(pkg_id):
@@ -342,7 +339,6 @@ def _direct(url):
 
 
 def _headers(url):
-    # SourceForge only redirects to the real file for command-line style clients
     ua = "Wget/1.21" if "sourceforge.net" in (urlparse(url).hostname or "") else "Mozilla/5.0 kernel/1.0"
     return {"User-Agent": ua}
 
@@ -384,7 +380,7 @@ def remote_size(url):
 
 
 INFO_FILE = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "kernel", "info.json")
-INFO_TTL = 2 * 3600  # how long a looked-up version/size stays trusted
+INFO_TTL = 2 * 3600
 _info_lock = threading.Lock()
 _sources_lock = threading.Lock()
 _sources_done = False
@@ -429,8 +425,8 @@ def info(pkg_id, refresh=False):
     data = show(pkg_id) or show(pkg_id)
     version = _clean(data.get("version"))
     url = _clean(data.get("url"))
-    size = int(data.get("size") or 0) or (remote_size(url) if url else 0)  # a resolver may already know the size
-    if size < 2048:  # redirect/landing pages, not the real installer (small portable tools are real, so the bar is low)
+    size = int(data.get("size") or 0) or (remote_size(url) if url else 0)
+    if size < 2048:
         size = 0
     if version and url:
         with _info_lock:
@@ -524,7 +520,6 @@ def install(pkg_id, job):
     if job.cancelled:
         return False
     if not _ok(rc, text) and "hash" in text.lower():
-        # Publisher ships a newer file than the manifest hash (rolling installers like Chrome)
         job.log("   Manifest hash is out of date, retrying with the publisher's current installer")
         winget(["settings", "--enable", "InstallerHashOverride"], job, False)
         rc, text = winget(["install", "--id", pkg_id, "-e", "--interactive", "--ignore-security-hash",
@@ -545,7 +540,7 @@ def _unpack_portable(pkg_id, job):
     try:
         os.makedirs(target, exist_ok=True)
         with zipfile.ZipFile(job.path) as z:
-            z.extractall(target)  # zipfile strips absolute paths and ".." parts
+            z.extractall(target)
     except (zipfile.BadZipFile, OSError):
         job.fail_msg = "Could not extract the download"
         return False
@@ -553,7 +548,7 @@ def _unpack_portable(pkg_id, job):
     if not exes:
         job.fail_msg = "The download has no program inside"
         return False
-    exe = sorted(exes, key=lambda x: ("arm64" in x.lower(), len(x)))[0]  # the regular build, not the ARM64 one
+    exe = sorted(exes, key=lambda x: ("arm64" in x.lower(), len(x)))[0]
     os.startfile(exe)
     job.done_msg = "Extracted and opened"
     job.log(f"   Extracted to {target}")
@@ -576,12 +571,6 @@ def install_direct(pkg_id, job):
     job.done_msg = "Installer opened"
     return True
 
-
-# --------------------------------------------------------------------------------------------------------------
-# Complete removal. Only ever used for apps that Kernel itself installed (the caller checks), and only ever
-# touches folders / keys whose name matches the app exactly, never a guess: leftovers that cannot be tied to the
-# app are left alone.
-# --------------------------------------------------------------------------------------------------------------
 
 def norm(text):
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
@@ -626,7 +615,7 @@ def is_present(catalog_name):
 
 
 _ALIASES = {"Microsoft.VisualStudioCode": {"code"}, "Valve.Steam": {"steam"}}
-_KEEP = {"Valve.Steam": ("steamapps",)}  # games inside a launcher's folder are the user's, not the launcher's
+_KEEP = {"Valve.Steam": ("steamapps",)}
 _HOME_DIRS = {"Microsoft.VisualStudioCode": (".vscode",)}
 
 
@@ -641,7 +630,7 @@ def _env(name):
 
 def _is_link(path):
     try:
-        return os.path.islink(path) or bool(os.lstat(path).st_file_attributes & 0x400)  # symlink or junction
+        return os.path.islink(path) or bool(os.lstat(path).st_file_attributes & 0x400)
     except (OSError, AttributeError):
         return False
 
@@ -652,7 +641,7 @@ def _rmtree(path, keep=()):
         return False
     if _is_link(path):
         try:
-            os.rmdir(path)  # drop the link itself, never what it points to
+            os.rmdir(path)
         except OSError:
             pass
         return True
@@ -672,7 +661,7 @@ def _rmtree(path, keep=()):
         return True
     try:
         shutil.rmtree(path, onexc=clear)
-    except TypeError:  # Python before 3.12
+    except TypeError:
         shutil.rmtree(path, onerror=clear)
     return True
 
@@ -716,10 +705,8 @@ def purge(pkg_id, name, location="", log=lambda text: None):
         except OSError:
             log(f"   Could not remove {path}")
 
-    # 1) the install folder the app registered for itself
     if location and os.path.isdir(location) and _inside(location, _allowed_install_roots()):
         drop(location, "install folder")
-    # 2) AppData / ProgramData folders named exactly like the app (directly, or under its publisher's folder)
     base = os.path.join(_env("LOCALAPPDATA"), "Programs")
     for root in (_env("APPDATA"), _env("LOCALAPPDATA"), _env("ProgramData"), base, _env("ProgramFiles"), _env("ProgramFiles(x86)")):
         if not root or not os.path.isdir(root):
@@ -739,13 +726,12 @@ def purge(pkg_id, name, location="", log=lambda text: None):
                     for sub in os.listdir(path):
                         if norm(sub) in cands:
                             drop(os.path.join(path, sub), "app data")
-                    if not os.listdir(path):  # the publisher's folder goes only when nothing else lives in it
+                    if not os.listdir(path):
                         os.rmdir(path)
                 except OSError:
                     pass
     for hidden in _HOME_DIRS.get(pkg_id, ()):
         drop(os.path.join(_env("USERPROFILE"), hidden), "home folder")
-    # 3) shortcuts named after the app
     shortcut_dirs = [os.path.join(_env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs"),
                      os.path.join(_env("ProgramData"), "Microsoft", "Windows", "Start Menu", "Programs"),
                      os.path.join(_env("USERPROFILE"), "Desktop"), os.path.join(_env("PUBLIC"), "Desktop")]
@@ -765,7 +751,6 @@ def purge(pkg_id, name, location="", log=lambda text: None):
                         log(f"   Removed {path}")
                 except OSError:
                     pass
-    # 4) registry: keys named exactly like the app, and its startup entry
     try:
         import winreg
         for hive, base_key in ((winreg.HKEY_CURRENT_USER, r"Software"), (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE"),
@@ -790,7 +775,6 @@ def purge(pkg_id, name, location="", log=lambda text: None):
                 pass
     except ImportError:
         pass
-    # 5) Kernel's own cached installer
     cache = os.path.join(tempfile.gettempdir(), "kernel-installers")
     if os.path.isdir(cache):
         for entry in os.listdir(cache):
@@ -932,7 +916,7 @@ def _site_icons(domain):
             continue
         sz = re.search(r'sizes=["\'](\d+)x', tag, re.I)
         add(urljoin(base, href.group(1)), (int(sz.group(1)) if sz else 0) + (1000 if "apple-touch" in kind else 0))
-    if manifest:  # installable-web-app icons are usually 192px or 512px
+    if manifest:
         mdata, _ = _get(manifest, limit=200_000)
         try:
             for icon in json.loads(mdata.decode("utf-8", "replace")).get("icons", []):
@@ -975,11 +959,11 @@ def icon_bytes(key, domain=None, google_only=False):
         d, ct = _get(url)
         if _valid_image(d, ct):
             px = _image_px(d)
-            if px > best:  # keep the sharpest one, not just the first that loads
+            if px > best:
                 data, best = d, px
             if best >= 128:
                 break
-    if best < 96:  # nothing sharp on the site itself: ask Google's favicon cache for its biggest copy
+    if best < 96:
         d, _ = _get("https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL"
                     f"&url=https://{domain}&size=256")
         if d and len(d) > 120 and _image_px(d) > best:
