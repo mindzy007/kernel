@@ -1363,5 +1363,5 @@ TASKS = [
     ("Appearance", "Force dark mode", "Turns on dark mode through the registry, even on Windows that isn't activated", t_dark_mode),
     ("Performance", "Disable Xbox Game Bar", "Disables Xbox Game Bar Overlay, Xbox accessibility control hints and Xbox capture", t_xbox),
     ("NVIDIA", "Clear NVIDIA cache", "Safely clears temporary NVIDIA cache to fix game stutters. Note: Games may briefly stutter for 1\u20132 minutes during first launch while the GPU regenerates fresh shader files.", t_nvidia_cache),
-    ("Storage", "System file repair & maintenance", "Automatically checks, repairs, and maintains Windows system files and components to help resolve corruption, improve system integrity, and remove unnecessary old component files.", t_system_repair),
+    ("Storage", "System file repair & maintenance", "Checks and repairs Windows system files and cleans up old components.", t_system_repair),
 ]

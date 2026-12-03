@@ -1096,6 +1096,21 @@ class NoToolTips(QObject):
         return event.type() == QEvent.ToolTip
 
 
+def device_snap(widget, r):
+    """Centre line, in widget coordinates, for a 1-device-pixel border (pen width 1 / dpr) around r. With fractional
+    scaling a widget's top and left edges usually fall between two device pixels and Qt clips part of a hairline
+    drawn there, so the edge looks cut off. This moves the line onto whole device pixels inside the widget."""
+    dpr = widget.devicePixelRatioF()
+    o = widget.mapTo(widget.window(), QPoint(0, 0))
+    ox, oy = o.x() * dpr, o.y() * dpr
+    eps = 1e-4
+    left = math.ceil(ox + r.left() * dpr - eps) + 0.5
+    top = math.ceil(oy + r.top() * dpr - eps) + 0.5
+    right = math.floor(ox + r.right() * dpr + eps) - 0.5
+    bottom = math.floor(oy + r.bottom() * dpr + eps) - 0.5
+    return QRectF(QPointF((left - ox) / dpr, (top - oy) / dpr), QPointF((right - ox) / dpr, (bottom - oy) / dpr))
+
+
 class PillLabel(QWidget):
     """Small fully-rounded, antialiased badge."""
 
@@ -1978,12 +1993,13 @@ class TaskRow(Row):
 class RunRow(Row):
     """Single-use action: one click runs it."""
 
-    def __init__(self, title, subtitle, on_run, active=False, warn=True, show_revert=True):
+    def __init__(self, title, subtitle, on_run, active=False, warn=True, show_revert=True, label="Run"):
         super().__init__(title, subtitle)
+        self.label = label
         self.sub.setWordWrap(True)
         if warn:
             self.add_badge(PillLabel("Irreversible"))
-        self.b = Button("Run")
+        self.b = Button(label)
         self.b.setCursor(Qt.PointingHandCursor)
         self.b.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
         self.b.clicked.connect(on_run)
@@ -1996,7 +2012,7 @@ class RunRow(Row):
         self.set_active(active)
 
     def set_active(self, active):
-        self.b.setText("Applied" if active else "Run")
+        self.b.setText("Applied" if active else self.label)
         self.b.setEnabled(not active)
 
 
@@ -2840,7 +2856,8 @@ class ResultPopup(Panel):
         picture instead of repainting the glass on every frame, so the blur is there from the first frame."""
         dpr = self.devicePixelRatioF()
         w, h = self.width(), self.height()
-        self.glass_size = (w, h)
+        origin = self.mapTo(self.window(), QPoint(0, 0))
+        self.glass_size = (w, h, origin.x(), origin.y())
         img = QImage(max(math.ceil(w * dpr), 1), max(math.ceil(h * dpr), 1), QImage.Format_ARGB32_Premultiplied)
         img.setDevicePixelRatio(dpr)
         img.fill(Qt.transparent)
@@ -2854,8 +2871,12 @@ class ResultPopup(Panel):
         p.fillRect(full, QColor(14, 14, 14, self.TINT))
         if self.WASH:
             p.fillRect(full, QColor(255, 255, 255, self.WASH))
+        hair = 1.0 / dpr
+        line = device_snap(self, full)
         path = QPainterPath()
-        path.addRoundedRect(full.adjusted(0.5, 0.5, -0.5, -0.5), 18, 18)
+        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 18, 18)
+        edge = QPainterPath()
+        edge.addRoundedRect(line, 18, 18)
         mask = QImage(img.size(), QImage.Format_ARGB32_Premultiplied)
         mask.setDevicePixelRatio(dpr)
         mask.fill(Qt.transparent)
@@ -2867,8 +2888,8 @@ class ResultPopup(Panel):
         p.drawImage(0, 0, mask)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 18), 1))
-        p.drawPath(path)
+        p.setPen(QPen(QColor(255, 255, 255, 18), hair))
+        p.drawPath(edge)
         p.end()
         self.glass = img
 
@@ -2876,7 +2897,8 @@ class ResultPopup(Panel):
         if self.glass is None:
             super().paintEvent(e)
             return
-        if self.bg is not None and getattr(self, "glass_size", None) != (self.width(), self.height()):
+        origin = self.mapTo(self.window(), QPoint(0, 0))
+        if self.bg is not None and getattr(self, "glass_size", None) != (self.width(), self.height(), origin.x(), origin.y()):
             self.fit_glass()
         p = QPainter(self)
         p.drawImage(0, 0, self.glass)
@@ -3512,8 +3534,12 @@ class PopupBackdrop(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, QRectF(self.rect()))
         path = QPainterPath()
-        path.addRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 12, 12)
+        edge = QPainterPath()
+        edge.addRoundedRect(line, 12, 12)
         p.setClipPath(path)
         p.fillPath(path, QColor(20, 20, 20))
         if self.blur is not None:
@@ -3524,8 +3550,8 @@ class PopupBackdrop(QWidget):
                          QRectF(origin.x() * k, origin.y() * k, self.width() * k, self.height() * k))
             p.fillPath(path, QColor(20, 20, 20, 115))
         p.setClipping(False)
-        p.setPen(QPen(QColor(255, 255, 255, 14), 1))
-        p.drawPath(path)
+        p.setPen(QPen(QColor(255, 255, 255, 14), hair))
+        p.drawPath(edge)
 
 
 class ComboItemDelegate(QStyledItemDelegate):
@@ -3827,12 +3853,14 @@ class SegmentedFilter(QWidget):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         r = self.area if self.area is not None else QRectF(self.rect())
         if not self.flat:
+            hair = 1.0 / self.devicePixelRatioF()
+            line = device_snap(self, r)
             track = QPainterPath()
-            track.addRoundedRect(r, self.RADIUS, self.RADIUS)
+            track.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), self.RADIUS, self.RADIUS)
             p.fillPath(track, QColor(17, 17, 17))
             edge = QPainterPath()
-            edge.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
-            p.setPen(QPen(QColor(255, 255, 255, 14), 1))
+            edge.addRoundedRect(line, self.RADIUS, self.RADIUS)
+            p.setPen(QPen(QColor(255, 255, 255, 14), hair))
             p.drawPath(edge)
         inset = self.PAD
         thumb = QRectF(r.left() + inset + self._pos * self.seg_w, r.top() + inset, self.seg_w, r.height() - inset * 2)
@@ -4102,15 +4130,17 @@ class FluentCombo(QComboBox):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing)
         r = QRectF(self.rect())
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, r)
         path = QPainterPath()
-        path.addRoundedRect(r, 11, 11)
+        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 11, 11)
         p.fillPath(path, QColor(17, 17, 17))
         inner = QPainterPath()
         inner.addRoundedRect(r.adjusted(1, 1, -1, -1), 10, 10)
         draw_spotlight(p, inner, self.rect(), self._cursor_pos, self._hover, 70, DROPDOWN_GLOW)
         edge = QPainterPath()
-        edge.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 11, 11)
-        p.setPen(QPen(QColor(255, 255, 255, 14), 1))
+        edge.addRoundedRect(line, 11, 11)
+        p.setPen(QPen(QColor(255, 255, 255, 14), hair))
         p.drawPath(edge)
         p.end()
         h = self._hover
@@ -5624,7 +5654,8 @@ class Kernel(QWidget):
     def run_row(self, name, fn, show_revert=True):
         row = RunRow(name, next(t[2] for t in TASKS if t[3] is fn),
                      lambda _=False, n=name, f=fn: self.run_tasks([(n, f)]),
-                     is_active(fn), warn=show_revert and fn.__name__ not in ("t_system_repair", "t_nvidia_cache"), show_revert=show_revert)
+                     is_active(fn), warn=show_revert and fn.__name__ not in ("t_system_repair", "t_nvidia_cache"), show_revert=show_revert,
+                     label="Apply" if fn.__name__ == "t_nvidia_cache" else "Run")
         if fn.__name__ == "t_system_repair":
             row.add_badge(PillLabel("May take a few minutes", (255, 152, 0), (255, 176, 66)))
         self.action_rows.append((row, fn))
@@ -5669,7 +5700,7 @@ class Kernel(QWidget):
         apps_header.addSpacing(8)
         apps_header.addWidget(self.sort_filter)
         page.col.addLayout(apps_header)
-        page.col.addSpacing(8)
+        page.col.addSpacing(16)
         self.apps_box = QVBoxLayout()
         self.apps_box.setSpacing(2)
         page.col.addLayout(self.apps_box)
