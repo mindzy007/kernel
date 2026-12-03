@@ -505,7 +505,7 @@ class Button(AnimButton):
         dark = 1.0 - 0.08 * self._press
         t = self._enable
         mix = lambda a, b: tuple(lerp(x, y, t) for x, y in zip(a, b))
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = device_snap(self, QRectF(self.rect()))
         p.save()
         self.squish(p)
         path = QPainterPath()
@@ -528,7 +528,7 @@ class Button(AnimButton):
         edge = QLinearGradient(r.topLeft(), r.bottomLeft())
         edge.setColorAt(0.0, QColor(255, 255, 255, int(lerp(18, 34 + 20 * self._hover, t))))
         edge.setColorAt(1.0, QColor(255, 255, 255, int(lerp(10, 16 + 12 * self._hover, t))))
-        p.setPen(QPen(QBrush(edge), 1.2))
+        p.setPen(QPen(QBrush(edge), 1.0 / self.devicePixelRatioF()))
         p.drawPath(path)
         p.restore()
         p.setFont(self.font())
@@ -554,8 +554,10 @@ class Button(AnimButton):
         dark = 1.0 - 0.08 * self._press
         base = tuple(max(0, int(c * dark)) for c in base)
         r = QRectF(self.rect())
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, r)
         path = QPainterPath()
-        path.addRoundedRect(r, k["r"], k["r"])
+        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), k["r"], k["r"])
         p.save()
         self.squish(p)
         if on and self.kind == "accent":
@@ -575,8 +577,8 @@ class Button(AnimButton):
                 inner.addRoundedRect(r.adjusted(1, 1, -1, -1), k["r"] - 1, k["r"] - 1)
                 self.spotlight(p, inner, 95, BUTTON_GLOW)
             edge = QPainterPath()
-            edge.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), k["r"], k["r"])
-            p.setPen(QPen(QColor(255, 255, 255, 14), 1))
+            edge.addRoundedRect(line, k["r"], k["r"])
+            p.setPen(QPen(QColor(255, 255, 255, 14), hair))
             p.drawPath(edge)
         p.restore()
         p.setPen(QColor(*text))
@@ -1128,10 +1130,10 @@ class PillLabel(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = device_snap(self, QRectF(self.rect()))
         rad = r.height() / 2
         p.setBrush(QColor(*self.rgb, 26))
-        p.setPen(QPen(QColor(*self.rgb, 80), 1))
+        p.setPen(QPen(QColor(*self.rgb, 80), 1.0 / self.devicePixelRatioF()))
         p.drawRoundedRect(r, rad, rad)
         p.setPen(QColor(*self.text_rgb))
         fm = QFontMetricsF(self.font())
@@ -1230,9 +1232,9 @@ class PathChip(QWidget):
         text = fm.elidedText(self.path, Qt.ElideMiddle, max(room, 0))
         tw = fm.horizontalAdvance(text)
         box_w = min(self.width(), self.PAD * 2 + tw)
-        r = QRectF(0, 0, box_w, self.height()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = device_snap(self, QRectF(0, 0, box_w, self.height()))
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + 12 * h)))
-        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + 10 * h)), 1))
+        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + 10 * h)), 1.0 / self.devicePixelRatioF()))
         p.drawRoundedRect(r, 8, 8)
         if room > 20:
             p.setFont(self.font())
@@ -1728,8 +1730,8 @@ class StatusPill(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(255, 255, 255, 18), 1))
+        r = device_snap(self, QRectF(self.rect()))
+        p.setPen(QPen(QColor(255, 255, 255, 18), 1.0 / self.devicePixelRatioF()))
         p.setBrush(QColor(255, 255, 255, 10))
         p.drawRoundedRect(r, self.H / 2, self.H / 2)
         stalled = self.live_since is not None and time.monotonic() - self.last_reading > self.STALE
@@ -2932,6 +2934,9 @@ class ResultPopup(Panel):
         grow = getattr(self, "grow", None)
         if grow is not None and grow.state() == QAbstractAnimation.Running:
             return
+        widen = getattr(self, "widen_anim", None)
+        if widen is not None and widen.state() == QAbstractAnimation.Running:
+            return
         self.snap()
         self.update()
 
@@ -2993,11 +2998,50 @@ class ResultPopup(Panel):
             lay.invalidate()
             lay.activate()
             wanted = lay.sizeHint().width()
-            if wanted > self.width():
-                self.setFixedWidth(wanted)
+            if wanted > max(self.width(), getattr(self, "widen_to", 0)):
+                self.widen(wanted)
+        self.update()
+
+    def widen(self, target):
+        """Glide the badge wider to fit longer progress text, instead of jumping. One blur capture covers the whole
+        change, and the live refresh pauses meanwhile, so the glass never runs out on the right."""
+        self.stop_widen()
+        w0 = self.width()
+        self.widen_to = target
+        self.snap(max(w0, target))
+        self.tick.stop()
+        anim = QVariantAnimation(self)
+        anim.setStartValue(float(w0))
+        anim.setEndValue(float(target))
+        anim.setDuration(280)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        def step(v):
+            if not self.isVisible():
+                anim.stop()
+                return
+            w = int(round(float(v)))
+            if w != self.width():
+                self.setFixedWidth(w)
                 self.home()
                 self.fit_glass()
-        self.update()
+            self.update()
+
+        def finished():
+            self.widen_to = 0
+            if self.isVisible():
+                self.tick.start()
+        anim.valueChanged.connect(step)
+        anim.finished.connect(finished)
+        self.widen_anim = anim
+        anim.start()
+
+    def stop_widen(self):
+        anim = getattr(self, "widen_anim", None)
+        if anim is not None:
+            self.widen_anim = None
+            anim.stop()
+        self.widen_to = 0
 
     def add_line(self, text):
         text = str(text)
@@ -3088,6 +3132,7 @@ class ResultPopup(Panel):
         return lay.sizeHint().width()
 
     def reveal(self, title, sub, ok):
+        self.stop_widen()
         self.setFixedWidth(self.fill(title, sub, ok))
         self.snap()
         self.bar.stop()
@@ -3098,6 +3143,7 @@ class ResultPopup(Panel):
         animation drives everything: the old text drifts up and fades, the new text rises in, the icon changes
         colour and glyph with a small pop, and the width glides to fit."""
         self.bar.stop()
+        self.stop_widen()
         if getattr(self, "glide", None) is not None:
             self.glide.stop()
         w0, w1 = self.width(), self.fill(title, sub, ok, animate=True)
