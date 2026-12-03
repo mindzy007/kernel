@@ -1253,12 +1253,10 @@ class UpdateBar(QWidget):
 
 
 class Row(HoverFrame):
-    def add_badge(self, badge, cap=False):
-        """Put a badge after the title. The badge keeps its own height (and may make the title line a little taller
-        than a plain row's); cap=True squeezes it down to the title line's height instead."""
-        if cap:
-            badge.setFixedHeight(min(badge.height(), self.title_label.sizeHint().height()))
+    def add_badge(self, badge):
+        """Put a badge after the title, on the same line."""
         self.title_label.setMaximumWidth(self.title_adv + 3)
+        self.title_row.setContentsMargins(0, 0, 0, 4)
         self.title_row.insertWidget(1, badge, 0, Qt.AlignVCenter)
 
     def __init__(self, title, subtitle="", icon=None, right_margin=16):
@@ -5626,7 +5624,7 @@ class Kernel(QWidget):
     def run_row(self, name, fn, show_revert=True):
         row = RunRow(name, next(t[2] for t in TASKS if t[3] is fn),
                      lambda _=False, n=name, f=fn: self.run_tasks([(n, f)]),
-                     is_active(fn), warn=show_revert and fn.__name__ != "t_system_repair", show_revert=show_revert)
+                     is_active(fn), warn=show_revert and fn.__name__ not in ("t_system_repair", "t_nvidia_cache"), show_revert=show_revert)
         if fn.__name__ == "t_system_repair":
             row.add_badge(PillLabel("May take a few minutes", (255, 152, 0), (255, 176, 66)))
         self.action_rows.append((row, fn))
@@ -5951,7 +5949,7 @@ class Kernel(QWidget):
             row.text_col.addSpacing(4)
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
             row.chip = link
-        row.title_row.insertWidget(1, PillLabel(kind, (160, 160, 166), (190, 190, 196)))
+        row.add_badge(PillLabel(kind, (160, 160, 166), (190, 190, 196)))
         bar = Bar()
         bar.setFixedHeight(8)
         bar.setFixedWidth(140)
