@@ -8,10 +8,9 @@
 
 <br>
 
-[![Support on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-7c3aed?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/mindzy)
-&nbsp;
-[![Report a bug](https://img.shields.io/badge/Report-a%20bug-2b2b2b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/mindzy007/kernel/issues/new)
-&nbsp;
+[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/mindzy007)&nbsp;
+[![Support on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-7c3aed?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/mindzy)&nbsp;
+[![Report a bug](https://img.shields.io/badge/Report-a%20bug-2b2b2b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/mindzy007/kernel/issues/new)&nbsp;
 [![Stars](https://img.shields.io/github/stars/mindzy007/kernel?style=for-the-badge&logo=github&logoColor=white&color=2b2b2b)](https://github.com/mindzy007/kernel/stargazers)
 
 </div>
