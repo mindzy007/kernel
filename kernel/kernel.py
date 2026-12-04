@@ -2018,6 +2018,113 @@ class RunRow(Row):
         self.b.setEnabled(not active)
 
 
+class SourceLink(QWidget):
+    """'Direct Source:' followed by the URL in a small chip with a link arrow, like the folder-path chips. The
+    text keeps its normal size; the line is capped at MAX_SHARE of the available width and a longer URL is
+    shortened in the middle, so both the site and the file name stay visible. The whole chip is clickable."""
+    PREFIX = "Direct Source:"
+    MAX_SHARE = 0.85
+    H, PAD, GAP, ARROW = 26, 10, 8, 8
+    LINK = QColor(180, 140, 240)
+    LINK_HOVER = QColor(212, 186, 255)
+
+    def __init__(self):
+        super().__init__()
+        self.url = ""
+        self._hover = 0.0
+        self._inside = False
+        self.setObjectName("muted")
+        self.setFixedHeight(self.H)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setMouseTracking(True)
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(160)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self._set_hover)
+
+    def _set_hover(self, v):
+        self._hover = float(v)
+        self.update()
+
+    def _fade(self, end):
+        self.anim.stop()
+        self.anim.setStartValue(self._hover)
+        self.anim.setEndValue(end)
+        self.anim.start()
+
+    def set_url(self, url):
+        self.url = url
+        self.setToolTip(url)
+        self.update()
+
+    def sizeHint(self):
+        return QSize(0, self.H)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.H)
+
+    def fitted(self):
+        self.ensurePolished()
+        font = QFont(self.font())
+        fm = QFontMetrics(font)
+        chrome = fm.horizontalAdvance(self.PREFIX) + self.GAP + 2 * self.PAD + 6 + self.ARROW
+        shown = fm.elidedText(self.url, Qt.ElideMiddle, max(0, int(self.width() * self.MAX_SHARE) - chrome))
+        return font, fm, fm.horizontalAdvance(self.PREFIX), shown, fm.horizontalAdvance(shown)
+
+    def chip_rect(self):
+        _, _, prefix_w, _, text_w = self.fitted()
+        return QRectF(prefix_w + self.GAP, 0, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
+
+    def paintEvent(self, _):
+        font, fm, prefix_w, shown, text_w = self.fitted()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setFont(font)
+        y = (self.H - fm.height()) // 2 + fm.ascent()
+        p.setPen(self.palette().windowText().color())
+        p.drawText(0, y, self.PREFIX)
+        chip = QRectF(prefix_w + self.GAP, 0, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
+        h = self._hover
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, chip)
+        fill = QPainterPath()
+        fill.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 8, 8)
+        p.fillPath(fill, QColor(255, 255, 255, int(8 + 12 * h)))
+        edge = QPainterPath()
+        edge.addRoundedRect(line, 8, 8)
+        p.setPen(QPen(QColor(255, 255, 255, int(14 + 14 * h)), hair))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(edge)
+        a, c = self.LINK, self.LINK_HOVER
+        col = QColor(int(a.red() + (c.red() - a.red()) * h), int(a.green() + (c.green() - a.green()) * h),
+                     int(a.blue() + (c.blue() - a.blue()) * h))
+        p.setPen(col)
+        p.drawText(int(chip.left() + self.PAD), y, shown)
+        ax = chip.left() + self.PAD + text_w + 6
+        cy = self.H / 2.0
+        p.setPen(QPen(col, 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawLine(QPointF(ax, cy + 3.5), QPointF(ax + 6.5, cy - 3.0))
+        p.drawLine(QPointF(ax + 2.5, cy - 3.5), QPointF(ax + 6.5, cy - 3.5))
+        p.drawLine(QPointF(ax + 6.5, cy - 3.5), QPointF(ax + 6.5, cy + 0.8))
+
+    def mouseMoveEvent(self, e):
+        inside = bool(self.url) and self.chip_rect().contains(e.position())
+        if inside != self._inside:
+            self._inside = inside
+            self.setCursor(Qt.PointingHandCursor if inside else Qt.ArrowCursor)
+            self._fade(1.0 if inside else 0.0)
+
+    def leaveEvent(self, e):
+        if self._inside:
+            self._inside = False
+            self.setCursor(Qt.ArrowCursor)
+            self._fade(0.0)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.url and self.chip_rect().contains(e.position()):
+            QDesktopServices.openUrl(QUrl(self.url))
+
+
 class ActionRow(Row):
     """actions: (label, done label, kind, fn(job) -> bool). A running action's button turns into Cancel."""
 
@@ -2030,7 +2137,9 @@ class ActionRow(Row):
         for i, a in enumerate(actions):
             b = Button(a[0])
             b.setCursor(Qt.PointingHandCursor)
-            b.setMinimumWidth(116)
+            fm = QFontMetrics(b.font())
+            need = max(fm.horizontalAdvance(t) for t in (a[0], a[1], "Cancel", "Retry")) + 24
+            b.setFixedWidth(max(ROW_ACTION_BUTTON_WIDTH, need))
             b.clicked.connect(lambda _=False, i=i: self.click(i))
             self.right.addWidget(b)
             self.buttons.append(b)
@@ -2040,14 +2149,9 @@ class ActionRow(Row):
         self.sub.show()
         if url:
             if self.source is None:
-                self.source = QLabel()
-                self.source.setObjectName("muted")
-                self.source.setTextFormat(Qt.RichText)
-                self.source.setOpenExternalLinks(True)
-                self.source.setTextInteractionFlags(Qt.TextBrowserInteraction)
+                self.source = SourceLink()
                 self.text_col.addWidget(self.source)
-            shown = html.escape(url if len(url) <= 90 else url[:87] + "...")
-            self.source.setText(f'Direct Source: <a href="{html.escape(url, quote=True)}" style="color:#b48cf0;text-decoration:none;">{shown}</a>')
+            self.source.set_url(url)
 
     def click(self, i):
         job = self.jobs[i]
