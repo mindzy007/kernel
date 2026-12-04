@@ -1150,7 +1150,7 @@ class PillLabel(QWidget):
 class PathChip(QWidget):
     """Button-like chip: "Open in Explorer" plus the folder path. Fades a brighter fill in on hover."""
     clicked = Signal()
-    PAD, GAP, H = 11, 10, 30
+    PAD, GAP, H = 10, 10, 26
 
     def __init__(self, path, dark=False):
         super().__init__()
@@ -2024,7 +2024,7 @@ class SourceLink(QWidget):
     shortened in the middle, so both the site and the file name stay visible. The whole chip is clickable."""
     PREFIX = "Direct Source:"
     MAX_SHARE = 0.85
-    H, PAD, GAP, ARROW = 26, 10, 8, 8
+    H, PAD, GAP, ARROW, TOP = 26, 10, 8, 8, 0
     LINK = QColor(180, 140, 240)
     LINK_HOVER = QColor(212, 186, 255)
 
@@ -2034,7 +2034,7 @@ class SourceLink(QWidget):
         self._hover = 0.0
         self._inside = False
         self.setObjectName("muted")
-        self.setFixedHeight(self.H)
+        self.setFixedHeight(self.H + self.TOP)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setMouseTracking(True)
         self.anim = QVariantAnimation(self)
@@ -2058,10 +2058,10 @@ class SourceLink(QWidget):
         self.update()
 
     def sizeHint(self):
-        return QSize(0, self.H)
+        return QSize(0, self.H + self.TOP)
 
     def minimumSizeHint(self):
-        return QSize(0, self.H)
+        return QSize(0, self.H + self.TOP)
 
     def fitted(self):
         self.ensurePolished()
@@ -2073,17 +2073,17 @@ class SourceLink(QWidget):
 
     def chip_rect(self):
         _, _, prefix_w, _, text_w = self.fitted()
-        return QRectF(prefix_w + self.GAP, 0, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
+        return QRectF(prefix_w + self.GAP, self.TOP, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
 
     def paintEvent(self, _):
         font, fm, prefix_w, shown, text_w = self.fitted()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setFont(font)
-        y = (self.H - fm.height()) // 2 + fm.ascent()
+        y = self.TOP + (self.H - fm.height()) // 2 + fm.ascent()
         p.setPen(self.palette().windowText().color())
         p.drawText(0, y, self.PREFIX)
-        chip = QRectF(prefix_w + self.GAP, 0, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
+        chip = QRectF(prefix_w + self.GAP, self.TOP, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
         h = self._hover
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, chip)
@@ -2101,7 +2101,7 @@ class SourceLink(QWidget):
         p.setPen(col)
         p.drawText(int(chip.left() + self.PAD), y, shown)
         ax = chip.left() + self.PAD + text_w + 6
-        cy = self.H / 2.0
+        cy = self.TOP + self.H / 2.0
         p.setPen(QPen(col, 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawLine(QPointF(ax, cy + 3.5), QPointF(ax + 6.5, cy - 3.0))
         p.drawLine(QPointF(ax + 2.5, cy - 3.5), QPointF(ax + 6.5, cy - 3.5))
@@ -2130,6 +2130,9 @@ class ActionRow(Row):
 
     def __init__(self, title, subtitle, actions, kernel, key, domain=None):
         super().__init__(title, subtitle, kernel.make_icon(key, domain, title))
+        self.text_col.setSpacing(1)
+        self.sub.setContentsMargins(0, 4, 0, 0)
+        self.sub_inline = False
         self.actions, self.kernel, self.key, self.domain = actions, kernel, key, domain
         self.jobs = [None] * len(actions)
         self.source = None
@@ -2145,6 +2148,16 @@ class ActionRow(Row):
             self.buttons.append(b)
 
     def set_info(self, version, size, url=""):
+        if not self.sub_inline:
+            self.sub_inline = True
+            self.text_col.removeWidget(self.sub)
+            self.sub.setWordWrap(False)
+            self.sub.setContentsMargins(0, 0, 0, 0)
+            self.sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.title_label.setMaximumWidth(self.title_adv + 3)
+            self.title_row.takeAt(1)
+            self.title_row.insertWidget(1, self.sub, 1, Qt.AlignVCenter)
+            self.text_col.setSpacing(4)
         self.sub.setText(f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else ""))
         self.sub.show()
         if url:
@@ -3359,12 +3372,12 @@ class ResultPopup(Panel):
 
 class SearchDock(QWidget):
     """Search field pinned over the bottom of a scrolling page, frosted over whatever scrolls behind it."""
-    H, GAP = 60, 37
+    H, GAP = 54, 37
     MAX_GROW = 28
     GROW_H = 0.05
     HOVER_SCALE = 0.45
     PAD_X, PAD_Y = 16, 2
-    WIDTH = 700
+    WIDTH = 650
     SUGGESTIONS = ("OBS Studio", "Discord", "Steam", "VLC", "Visual Studio Code", "7-Zip",
                    "Firefox", "Notepad++", "Audacity", "Python")
 
