@@ -2127,15 +2127,18 @@ class SourceLink(QWidget):
 
 class ActionRow(Row):
     """actions: (label, done label, kind, fn(job) -> bool). A running action's button turns into Cancel."""
+    label_ready = Signal(int, str, str)
 
     def __init__(self, title, subtitle, actions, kernel, key, domain=None):
         super().__init__(title, subtitle, kernel.make_icon(key, domain, title))
+        self.label_ready.connect(self.set_action_label)
         self.text_col.setSpacing(1)
         self.sub.setContentsMargins(0, 4, 0, 0)
         self.sub_inline = False
-        self.actions, self.kernel, self.key, self.domain = actions, kernel, key, domain
+        self.actions, self.kernel, self.key, self.domain = list(actions), kernel, key, domain
         self.jobs = [None] * len(actions)
         self.source = None
+        self.on_finish = None
         self.buttons = []
         for i, a in enumerate(actions):
             b = Button(a[0])
@@ -2146,6 +2149,18 @@ class ActionRow(Row):
             b.clicked.connect(lambda _=False, i=i: self.click(i))
             self.right.addWidget(b)
             self.buttons.append(b)
+
+    def set_action_label(self, i, label, done):
+        """Swap an action's button text (and its done text) after the fact; safe to emit from any thread."""
+        if not isValid(self) or i >= len(self.actions):
+            return
+        _, _, kind, fn = self.actions[i]
+        self.actions[i] = (label, done, kind, fn)
+        b = self.buttons[i]
+        fm = QFontMetrics(b.font())
+        need = max(fm.horizontalAdvance(t) for t in (label, done, "Cancel", "Retry")) + 24
+        b.setFixedWidth(max(ROW_ACTION_BUTTON_WIDTH, need))
+        self.refresh()
 
     def set_info(self, version, size, url=""):
         if not self.sub_inline:
@@ -2174,9 +2189,18 @@ class ActionRow(Row):
         _, _, kind, fn = self.actions[i]
         job = Job(self.title, kind, self.key, fn, domain=self.domain)
         job.changed.connect(self.refresh)
+        if self.on_finish:
+            job.changed.connect(lambda j=job: self.finished(j))
         self.jobs[i] = job
         self.kernel.jobs.submit(job, parallel=(kind == "download"))
         self.refresh()
+
+    def finished(self, job):
+        """Run on_finish once when a job ends, so a button can re-check what is installed now."""
+        if job.active or getattr(job, "_finish_seen", False):
+            return
+        job._finish_seen = True
+        self.on_finish(self)
 
     def refresh(self):
         for (label, done, _, _), b, job in zip(self.actions, self.buttons, self.jobs):
@@ -3377,7 +3401,7 @@ class SearchDock(QWidget):
     GROW_H = 0.05
     HOVER_SCALE = 0.45
     PAD_X, PAD_Y = 16, 2
-    WIDTH = 650
+    WIDTH = 700
     SUGGESTIONS = ("OBS Studio", "Discord", "Steam", "VLC", "Visual Studio Code", "7-Zip",
                    "Firefox", "Notepad++", "Audacity", "Python")
 
@@ -6308,11 +6332,20 @@ class Kernel(QWidget):
                 self.cfg.save()
         return ok
 
+    def detect_vcredists(self, row):
+        """Background check: Repair when every runtime in apps.VCREDISTS is installed, otherwise Install."""
+        try:
+            complete = apps.vcredists_complete()
+        except Exception:
+            return
+        label = "Repair" if complete else "Install"
+        row.label_ready.emit(0, label, "Repair" if complete else "Installed")
+
     def build_apps(self):
         page = Page("Applications")
         page.col.setContentsMargins(0, 34 + (TITLEBAR_H - 16 if CUSTOM_TITLEBAR else 0), 0, 120)
         page.col.addSpacing(16)
-        self.order_filter = SegmentedFilter([("Item Type", "type"), ("A-Z", "az")], SearchDock.H, radius=18, flat=True)
+        self.order_filter = SegmentedFilter([("Item Type", "type"), ("A-Z", "az")], SearchDock.H, text_pad=36, radius=18, flat=True)
         self.apps_page = page
         self.order_pending = "type"
         self.order_filter.activated.connect(lambda i: self.select_apps_order(self.order_filter.options[i][1]))
@@ -6327,8 +6360,10 @@ class Kernel(QWidget):
 
         runtime = ActionRow(
             "C++ Redistributables", "Install missing and repair existing 2005 - 2022 (x86 + x64)",
-            [("Install / repair", "Repaired", "install", apps.vcredists)], self,
+            [("Install", "Installed", "install", apps.vcredists)], self,
             "kernel.vcredist", "microsoft.com")
+        runtime.on_finish = lambda row: threading.Thread(target=self.detect_vcredists, args=(row,), daemon=True).start()
+        threading.Thread(target=self.detect_vcredists, args=(runtime,), daemon=True).start()
         rbox = QWidget()
         rl = QVBoxLayout(rbox)
         rl.setContentsMargins(0, 0, 0, 0)

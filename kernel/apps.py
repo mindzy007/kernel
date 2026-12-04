@@ -118,6 +118,7 @@ VCREDISTS = [
 
 COMMON = ["--source", "winget", "--accept-source-agreements", "--disable-interactivity"]
 OK_HINTS = ("no available upgrade", "newer version", "already installed", "no applicable upgrade")
+VCREDIST_TIMEOUT = 300  # seconds allowed per runtime before it is treated as stuck
 PCT = re.compile(r"(\d{1,3})\s*%")
 EXT = {"msi": "msi", "wix": "msi", "msix": "msix", "appx": "msix", "zip": "zip"}
 ICON_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "kernel", "icons")
@@ -142,8 +143,23 @@ def _noise(s):
         bool(re.match(r"^[\d.]+\s*[KMG]?B\s*/\s*[\d.]+\s*[KMG]?B$", s))
 
 
-def winget(args, job=None, track=True):
-    """Run winget with stdin closed (a hidden-console app has no valid stdin, which can stall it)."""
+def _kill_tree(p):
+    """Kill winget and any installer it spawned (a stuck child keeps winget's output pipe open forever)."""
+    try:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], creationflags=NOWIN,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    except Exception:
+        try:
+            p.kill()
+        except Exception:
+            pass
+
+
+def winget(args, job=None, track=True, timeout=None):
+    """Run winget with stdin closed (a hidden-console app has no valid stdin, which can stall it).
+    With a timeout, a watchdog kills winget and its installer if it runs too long; the return code is then -1
+    and the output ends with 'timed out'. Cancelling a job also kills the process, so Cancel works even while
+    winget is silent."""
     exe = winget_path()
     if not exe:
         if job:
@@ -154,6 +170,22 @@ def winget(args, job=None, track=True):
                          creationflags=NOWIN)
     if job:
         job.proc = p
+    state = {"timed_out": False}
+    done = threading.Event()
+
+    def watchdog():
+        deadline = time.time() + timeout if timeout else None
+        while not done.wait(0.5):
+            if job and job.cancelled:
+                _kill_tree(p)
+                return
+            if deadline and time.time() > deadline:
+                state["timed_out"] = True
+                _kill_tree(p)
+                return
+
+    if timeout or job:
+        threading.Thread(target=watchdog, daemon=True).start()
     lines = []
     for raw in p.stdout:
         s = raw.strip()
@@ -175,6 +207,10 @@ def winget(args, job=None, track=True):
         if job:
             job.log("   " + s)
     p.wait()
+    done.set()
+    if state["timed_out"]:
+        lines.append("timed out")
+        return -1, "\n".join(lines)
     return p.returncode, "\n".join(lines)
 
 
@@ -807,6 +843,31 @@ def _delete_key(hive, path):
         return False
 
 
+def vcredists_complete():
+    """True when every runtime in VCREDISTS is installed. Driven by the VCREDISTS list itself, so a redist added
+    to that list later is checked automatically. Ids look like Microsoft.VCRedist.<version>.<arch>; '2015+' is
+    the shared 2015-2022 runtime, which Windows lists as '2015-2022' or 'v14'."""
+    names = [n.lower() for n in uninstall_names() if "visual c++" in n.lower()]
+
+    def arch_ok(n, arch):
+        if arch == "x64":
+            return "x64" in n
+        if arch == "x86":  # the 2005 x86 runtime has no arch in its name at all
+            return "x86" in n or not ("x64" in n or "arm" in n)
+        return arch in n
+
+    for pkg in VCREDISTS:
+        parts = pkg.split(".")
+        version, arch = parts[2], parts[3].lower()
+        if version.endswith("+"):
+            tags = ("2015", "2017", "2019", "2022", "v14")
+        else:
+            tags = (version,)
+        if not any(any(t in n for t in tags) and arch_ok(n, arch) for n in names):
+            return False
+    return True
+
+
 def vcredists(job):
     """Install missing C++ redistributables and repair the ones already present."""
     failed = 0
@@ -818,14 +879,21 @@ def vcredists(job):
         if rc == 0:
             job.log(f"{pkg}: installed, repairing")
             rc, text = winget(["repair", "--id", pkg, "-e", "--accept-package-agreements"] + COMMON,
-                              job, False)
+                              job, False, timeout=VCREDIST_TIMEOUT)
+            if rc == -1 and text.endswith("timed out") and not job.cancelled:
+                # The runtime is installed and in use (Kernel itself runs on the 2015+ one), so a repair can
+                # wait forever for files to be released. It is present, so move on instead of hanging.
+                job.log(f"   repair timed out, {pkg} is installed and in use - skipped")
+                continue
             if not _ok(rc, text) and not job.cancelled:
                 rc, text = winget(["install", "--id", pkg, "-e", "--force", "--silent",
-                                   "--accept-package-agreements"] + COMMON, job, False)
+                                   "--accept-package-agreements"] + COMMON, job, False,
+                                  timeout=VCREDIST_TIMEOUT)
         else:
             job.log(f"{pkg}: missing, installing")
             rc, text = winget(["install", "--id", pkg, "-e", "--silent",
-                               "--accept-package-agreements"] + COMMON, job, False)
+                               "--accept-package-agreements"] + COMMON, job, False,
+                              timeout=VCREDIST_TIMEOUT)
         if not _ok(rc, text) and not job.cancelled:
             failed += 1
             job.log(f"   failed (exit {rc})")
