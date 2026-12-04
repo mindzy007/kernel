@@ -2278,16 +2278,29 @@ class ActionRow(Row):
         if not self.sub_inline:
             self.sub_inline = True
             self.sub.setWordWrap(False)
-            self.sub.setContentsMargins(0, 0, 0, 0)
+            self.sub.setContentsMargins(0, 4, 0, 0)
             self.sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            self.text_col.setSpacing(4)
+            self.text_col.setSpacing(0)
         self.sub.setText(f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else ""))
         self.sub.show()
         if url:
             if self.source is None:
                 self.source = SourceLink()
                 self.text_col.addWidget(self.source)
+                self.even_info_gaps()
             self.source.set_url(url)
+
+    def even_info_gaps(self):
+        name_font = QFont(self.title_label.font())
+        name_font.setPixelSize(15)
+        name_font.setWeight(QFont.Medium)
+        sub_font = QFont(self.sub.font())
+        sub_font.setPixelSize(13)
+        name_fm, sub_fm = QFontMetricsF(name_font), QFontMetricsF(sub_font)
+        top = 4
+        above = name_fm.descent() + top + sub_fm.ascent() - sub_fm.capHeight()
+        bottom = max(0, round(above - sub_fm.descent()))
+        self.sub.setContentsMargins(0, top, 0, bottom)
 
     def click(self, i):
         job = self.jobs[i]
