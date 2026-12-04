@@ -43,6 +43,9 @@ from tweaks import TASKS, ONE_SHOT, IRREVERSIBLE, ALWAYS_APPLY, is_active, rever
 
 ISSUES_URL = f"https://github.com/{UPDATE_REPO}/issues/new"
 DONATE_URL = "https://ko-fi.com/mindzy"
+GITHUB_USER = UPDATE_REPO.split("/")[0]
+GITHUB_URL = f"https://github.com/{GITHUB_USER}"
+SPONSORS_URL = f"https://github.com/sponsors/{GITHUB_USER}"
 BUG_HINT = "A free GitHub account is needed to submit."
 SIDEBAR_BG = "#080808"
 BG, BORDER, TEXT, MUTED = "#0b0b0b", "#1a1a1a", "#ffffff", "#7a7a7a"
@@ -185,6 +188,64 @@ def glyph_icon(ch, size=20, on_color=TEXT):
         p.end()
         icon.addPixmap(pm, mode, state)
     return icon
+
+
+def draw_link_icon(p, name, rect, color):
+    """Icons for the About links, on the same 24x24 grid, stroke and round caps as the sidebar icons."""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    side = min(rect.width(), rect.height())
+    p.translate(rect.center().x() - side / 2, rect.center().y() - side / 2)
+    p.scale(side / 24.0, side / 24.0)
+    pen = QPen(color, 1.75)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    path = QPainterPath()
+    if name == "github":
+        path.moveTo(16, 22)
+        path.lineTo(16, 18.13)
+        path.cubicTo(16, 17.2, 15.65, 16.3, 15.06, 15.52)
+        path.cubicTo(18.2, 15.17, 21.5, 13.98, 21.5, 8.52)
+        path.cubicTo(21.5, 7.1, 21, 5.8, 20, 4.77)
+        path.cubicTo(20.4, 3.5, 20.3, 2, 19.91, 1)
+        path.cubicTo(19.52, 0, 18.73, 0.65, 16, 2.48)
+        path.quadTo(12.5, 1.54, 9, 2.48)
+        path.cubicTo(6.27, 0.65, 5.5, 0, 5.09, 1)
+        path.cubicTo(4.6, 2, 4.7, 3.5, 5, 4.77)
+        path.cubicTo(4, 5.8, 3.5, 7.1, 3.5, 8.55)
+        path.cubicTo(3.5, 13.97, 6.8, 15.16, 9.94, 15.55)
+        path.cubicTo(9.35, 16.3, 9, 17.2, 9, 18.13)
+        path.lineTo(9, 22)
+        path.moveTo(9, 19)
+        path.cubicTo(4, 20.5, 4, 16.5, 2, 16)
+    elif name == "heart":
+        path.moveTo(12, 20)
+        path.cubicTo(12, 20, 3.5, 14.5, 3.5, 8.8)
+        path.cubicTo(3.5, 6.2, 5.5, 4.5, 7.7, 4.5)
+        path.cubicTo(9.5, 4.5, 11.1, 5.4, 12, 6.8)
+        path.cubicTo(12.9, 5.4, 14.5, 4.5, 16.3, 4.5)
+        path.cubicTo(18.5, 4.5, 20.5, 6.2, 20.5, 8.8)
+        path.cubicTo(20.5, 14.5, 12, 20, 12, 20)
+        path.closeSubpath()
+    elif name == "coffee":
+        path.moveTo(3, 9)
+        path.lineTo(17, 9)
+        path.lineTo(17, 16)
+        path.quadTo(17, 20, 13, 20)
+        path.lineTo(7, 20)
+        path.quadTo(3, 20, 3, 16)
+        path.closeSubpath()
+        path.moveTo(17, 10.5)
+        path.lineTo(18, 10.5)
+        path.cubicTo(21.5, 10.5, 21.5, 16.5, 18, 16.5)
+        path.lineTo(17, 16.5)
+        for x in (7, 10, 13):
+            path.moveTo(x, 3)
+            path.lineTo(x, 5.5)
+    p.drawPath(path)
+    p.restore()
 
 
 CACHE_HOURS = 24
@@ -749,6 +810,46 @@ class AppIcon(QWidget):
             f.setPixelSize(15)
             p.setFont(f)
             p.drawText(r.adjusted(0, -1, 0, -1), Qt.AlignCenter, self.name[:1].upper())
+
+
+class FooterLink(QWidget):
+    """Small muted icon + text link for the About footer; brightens on hover."""
+
+    def __init__(self, icon, text, url, tip=""):
+        super().__init__()
+        self.icon_name, self.label, self.url, self.hot = icon, text, url, False
+        self.setCursor(Qt.PointingHandCursor)
+        if tip:
+            self.setToolTip(tip)
+        f = QFont(self.font())
+        f.setPixelSize(13)
+        self.setFont(f)
+        self.setFixedSize(23 + QFontMetrics(f).horizontalAdvance(text) + 2, 22)
+
+    def enterEvent(self, e):
+        self.hot = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hot = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            QDesktopServices.openUrl(QUrl(self.url))
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        g = 235 if self.hot else 122
+        color = QColor(g, g, g)
+        draw_link_icon(p, self.icon_name, QRectF(0, 3, 16, 16), color)
+        p.setPen(color)
+        p.setFont(self.font())
+        p.drawText(QRectF(23, 0, self.width() - 23, self.height()), Qt.AlignVCenter | Qt.AlignLeft, self.label)
 
 
 class Bar(QWidget):
@@ -7029,12 +7130,6 @@ class Kernel(QWidget):
         self.caption_combo.currentIndexChanged.connect(lambda: self.set_caption_style())
         caption.right.addWidget(self.caption_combo)
         page.add(caption)
-        accent = Row("Accent color", "Color of the selection pill in the sidebar")
-        self.accent_swatches = ColorSwatches(ACCENTS, self.cfg.accent)
-        self.accent_swatches.changed.connect(self.set_accent)
-        accent.right.addWidget(self.accent_swatches)
-        page.add(accent)
-        self.sidebar.set_accent(self.cfg.accent)
         scale = Row("Interface scale", "Make everything in Kernel larger or smaller")
         self.scale_restart = Button("Restart to apply")
         self.scale_restart.clicked.connect(self.restart_app)
@@ -7047,6 +7142,12 @@ class Kernel(QWidget):
         self.scale_combo.currentIndexChanged.connect(lambda: self.set_ui_scale())
         scale.right.addWidget(self.scale_combo)
         page.add(scale)
+        accent = Row("Accent color", "Color of the selection pill in the sidebar")
+        self.accent_swatches = ColorSwatches(ACCENTS, self.cfg.accent)
+        self.accent_swatches.changed.connect(self.set_accent)
+        accent.right.addWidget(self.accent_swatches)
+        page.add(accent)
+        self.sidebar.set_accent(self.cfg.accent)
         page.section("Downloads")
         self.dl_row = Row("Download location", self.cfg.download_dir)
         for text, fn in (("Change", self.pick_dir), ("Open", self.open_dir)):
@@ -7089,14 +7190,35 @@ class Kernel(QWidget):
         self.update_bar.hide()
         self.about_row.text_col.addWidget(self.update_bar, 0, Qt.AlignLeft)
         self.about_row.right.addWidget(self.update_download)
-        if DONATE_URL:
-            self.donate_button = Button("Donate")
-            self.donate_button.setToolTip("100% optional. Kernel is free and always will be; donations help keep it going.")
-            self.donate_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(DONATE_URL)))
-            self.about_row.right.addWidget(self.donate_button)
         self.about_row.right.addWidget(self.update_button)
         self.update_checked.connect(self.show_update_result)
         page.add(self.about_row)
+
+        import platform
+        try:
+            import PySide6
+            qt_name = f"PySide6 {PySide6.__version__} (LGPL-3.0)"
+        except Exception:
+            qt_name = "PySide6 (LGPL-3.0)"
+        page.col.addSpacing(34)
+        links = QHBoxLayout()
+        links.setContentsMargins(0, 0, 0, 0)
+        links.setSpacing(26)
+        links.addStretch(1)
+        links.addWidget(FooterLink("github", "GitHub", GITHUB_URL))
+        links.addWidget(FooterLink("heart", "Sponsors", SPONSORS_URL))
+        if DONATE_URL:
+            links.addWidget(FooterLink(
+                "coffee", "Ko-fi", DONATE_URL,
+                "100% optional. Kernel is free and always will be; donations help keep it going."))
+        links.addStretch(1)
+        page.col.addLayout(links)
+        page.col.addSpacing(10)
+        built = QLabel(f"Python {platform.python_version()} (PSF)  ·  {qt_name}")
+        built.setObjectName("muted")
+        built.setStyleSheet("color: #5a5a5a; font-size: 12px;")
+        built.setAlignment(Qt.AlignHCenter)
+        page.col.addWidget(built)
         page.col.addStretch()
         return page
 
