@@ -2019,8 +2019,8 @@ class RunRow(Row):
 
 
 class CopyPop(QWidget):
-    """A tiny frosted-glass 'Copied' bubble that rises in at the click, holds in place (it belongs to the window,
-    so scrolling the page under it does not move it) and fades out."""
+    """A tiny frosted-glass 'Copied' bubble that rises in at the click, stays pinned to that spot on the page (it
+    is a child of the page content, so it scrolls away with it) and fades out."""
     HOLD_MS, H, RISE = 1300, 28, 6
 
     def __init__(self, parent):
@@ -2034,6 +2034,7 @@ class CopyPop(QWidget):
         self.o = 0.0
         self.blur = None
         self.base = QPoint()
+        self.src = QPoint()
         self.setFixedSize(QFontMetrics(f).horizontalAdvance(self.text) + 26, self.H)
         self.anim = QVariantAnimation(self)
         self.anim.setDuration(self.HOLD_MS)
@@ -2058,18 +2059,21 @@ class CopyPop(QWidget):
         self.move(self.base.x(), self.base.y() + int(rise))
         self.update()
 
-    def pop(self, cx, cy):
-        """Show the bubble just above window point (cx, cy), or just below it when there is no room above."""
-        win = self.parentWidget()
+    def pop(self, gx, gy):
+        """Show the bubble just above the screen point (gx, gy), or just below it when there is no room above.
+        It lives in the page content, so it stays on the spot that was clicked as the page scrolls."""
+        win, content = self.window(), self.parentWidget()
         self.anim.stop()
         self.hide()
         self.blur = blurred(win.grab(), radius=16)
         w, h = self.width(), self.height()
-        x = max(8, min(cx - w // 2, win.width() - w - 8))
-        y = cy - h - 14
-        if y < 8:
-            y = cy + 18
+        at = content.mapFromGlobal(QPoint(gx, gy))
+        x = max(8, min(at.x() - w // 2, content.width() - w - 8))
+        y = at.y() - h - 14
+        if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
+            y = at.y() + 18
         self.base = QPoint(x, y)
+        self.src = win.mapFromGlobal(content.mapToGlobal(self.base))
         self.o = 0.0
         self.move(x, y + self.RISE)
         self.raise_()
@@ -2089,9 +2093,9 @@ class CopyPop(QWidget):
         p.setClipPath(path)
         p.fillPath(path, QColor(13, 13, 13))
         if self.blur is not None:
-            win = self.parentWidget()
+            win = self.window()
             k = self.blur.width() / max(win.width(), 1)
-            o = self.pos()
+            o = self.src
             p.drawPixmap(QRectF(self.rect()), self.blur,
                          QRectF(o.x() * k, o.y() * k, self.width() * k, self.height() * k))
             p.fillPath(path, QColor(13, 13, 13, 115))
@@ -2223,11 +2227,14 @@ class SourceLink(QWidget):
             self.flash_copied(e.globalPosition().toPoint())
 
     def flash_copied(self, global_pos):
-        win = self.window()
-        if getattr(self, "_pop", None) is None or not isValid(self._pop):
-            self._pop = CopyPop(win)
-        at = win.mapFromGlobal(global_pos)
-        self._pop.pop(at.x(), at.y())
+        host = self.parentWidget()
+        while host is not None and not isinstance(host, QScrollArea):
+            host = host.parentWidget()
+        content = host.widget() if host is not None else self.window()
+        pop = getattr(self, "_pop", None)
+        if pop is None or not isValid(pop) or pop.parentWidget() is not content:
+            pop = self._pop = CopyPop(content)
+        pop.pop(global_pos.x(), global_pos.y())
 
 
 class ActionRow(Row):
