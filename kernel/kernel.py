@@ -44,8 +44,8 @@ from tweaks import TASKS, ONE_SHOT, IRREVERSIBLE, ALWAYS_APPLY, is_active, rever
 ISSUES_URL = f"https://github.com/{UPDATE_REPO}/issues/new"
 DONATE_URL = "https://ko-fi.com/mindzy"
 BUG_HINT = "A free GitHub account is needed to submit."
-SIDEBAR_BG = "#070707"
-BG, BORDER, TEXT, MUTED = "#0a0a0a", "#1a1a1a", "#ffffff", "#7a7a7a"
+SIDEBAR_BG = "#080808"
+BG, BORDER, TEXT, MUTED = "#0b0b0b", "#1a1a1a", "#ffffff", "#7a7a7a"
 ROW_ACTION_BUTTON_WIDTH = 96
 CUSTOM_TITLEBAR = True
 TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3, 2, 0, 56
@@ -54,7 +54,7 @@ BAND = 2
 CACHE_MARGIN = 120
 ACCENTS = (("White", "#ffffff"), ("Blue", "#5b9cff"), ("Violet", "#a78bfa"), ("Pink", "#ff7ab8"),
            ("Green", "#4fd08a"), ("Amber", "#ffb454"), ("Red", "#ff6b6b"))
-BAR_TRACK_COLOR = "#26262a"
+BAR_TRACK_COLOR = "#1e1e22"
 UI_SCALES = ((0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%"))
 UI_SCALE = 1.0
 
@@ -69,20 +69,20 @@ QLabel {{ background: transparent; }}
 #section {{ color: {MUTED}; font-size: 13px; padding-left: 13px; }}
 #sidebar {{ background: {SIDEBAR_BG}; border: none; }}
 #footer {{ background: {BG}; border-top: 1px solid {BORDER}; }}
-QLineEdit#search {{ background: #161616; border: 1px solid #262626; border-radius: 12px;
+QLineEdit#search {{ background: #141414; border: 1px solid #1d1d1d; border-radius: 12px;
                    padding: 13px 16px; font-size: 15px; selection-background-color: #444444; }}
 QLineEdit#search:focus {{ border-color: #4a4a4a; }}
 #row {{ background: transparent; border: none; border-radius: 14px; }}
 QPlainTextEdit, QTextEdit#logView {{ background: transparent; border: 1px solid {BORDER}; border-radius: 12px; padding: 12px;
                  font-family: 'Cascadia Mono', Consolas; font-size: 13px; color: #bdbdbd; }}
 QTextEdit#logView {{ padding: 12px 24px 12px 12px; }}
-#metric {{ background: #0f0f0f; border: 1px solid {BORDER}; border-radius: 12px; }}
+#metric {{ background: #101010; border: 1px solid {BORDER}; border-radius: 12px; }}
 #metricValue {{ font-size: 22px; font-weight: 500; }}
 #attention {{ background: #100e08; border: 1px solid #55421c; border-radius: 14px; }}
 QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: #1f1f1f; border-radius: 3px; min-height: 40px; margin: 0 3px; }}
-QScrollBar::handle:vertical:hover {{ background: #3a3a3a; }}
-QScrollBar::handle:vertical:pressed {{ background: #4d4d4d; }}
+QScrollBar::handle:vertical:hover {{ background: #2e2e2e; }}
+QScrollBar::handle:vertical:pressed {{ background: #3b3b3b; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QComboBox {{ background: transparent; border: none; padding: 10px 4px 10px 18px;
@@ -1150,7 +1150,7 @@ class PillLabel(QWidget):
 class PathChip(QWidget):
     """Button-like chip: "Open in Explorer" plus the folder path. Fades a brighter fill in on hover."""
     clicked = Signal()
-    PAD, GAP, H = 10, 10, 26
+    PAD, GAP, H = 12, 10, 30
 
     def __init__(self, path, dark=False):
         super().__init__()
@@ -2018,13 +2018,98 @@ class RunRow(Row):
         self.b.setEnabled(not active)
 
 
+class CopyPop(QWidget):
+    """A tiny frosted-glass 'Copied' bubble that rises in at the click, holds in place (it belongs to the window,
+    so scrolling the page under it does not move it) and fades out."""
+    HOLD_MS, H, RISE = 1300, 28, 6
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setWeight(QFont.Medium)
+        self.setFont(f)
+        self.text = "Copied"
+        self.o = 0.0
+        self.blur = None
+        self.base = QPoint()
+        self.setFixedSize(QFontMetrics(f).horizontalAdvance(self.text) + 26, self.H)
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(self.HOLD_MS)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.setEasingCurve(QEasingCurve.Linear)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self.hide)
+        self.hide()
+
+    def _step(self, v):
+        v = float(v)
+        if v < 0.12:
+            u = v / 0.12
+            self.o = 1 - (1 - u) ** 3
+        elif v < 0.78:
+            self.o = 1.0
+        else:
+            u = (v - 0.78) / 0.22
+            self.o = 1 - u * u
+        rise = self.RISE * (1 - self.o) if v < 0.5 else 0
+        self.move(self.base.x(), self.base.y() + int(rise))
+        self.update()
+
+    def pop(self, cx, cy):
+        """Show the bubble just above window point (cx, cy), or just below it when there is no room above."""
+        win = self.parentWidget()
+        self.anim.stop()
+        self.hide()
+        self.blur = blurred(win.grab(), radius=16)
+        w, h = self.width(), self.height()
+        x = max(8, min(cx - w // 2, win.width() - w - 8))
+        y = cy - h - 14
+        if y < 8:
+            y = cy + 18
+        self.base = QPoint(x, y)
+        self.o = 0.0
+        self.move(x, y + self.RISE)
+        self.raise_()
+        self.show()
+        self.anim.start()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+        p.setOpacity(max(0.0, min(1.0, self.o)))
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, QRectF(self.rect()))
+        path = QPainterPath()
+        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10, 10)
+        edge = QPainterPath()
+        edge.addRoundedRect(line, 10, 10)
+        p.setClipPath(path)
+        p.fillPath(path, QColor(13, 13, 13))
+        if self.blur is not None:
+            win = self.parentWidget()
+            k = self.blur.width() / max(win.width(), 1)
+            o = self.pos()
+            p.drawPixmap(QRectF(self.rect()), self.blur,
+                         QRectF(o.x() * k, o.y() * k, self.width() * k, self.height() * k))
+            p.fillPath(path, QColor(13, 13, 13, 115))
+        p.setClipping(False)
+        p.setPen(QPen(QColor(255, 255, 255, 26), hair))
+        p.drawPath(edge)
+        p.setPen(QColor(235, 235, 235))
+        p.setFont(self.font())
+        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
+
+
 class SourceLink(QWidget):
-    """'Direct Source:' followed by the URL in a small chip with a link arrow, like the folder-path chips. The
-    text keeps its normal size; the line is capped at MAX_SHARE of the available width and a longer URL is
-    shortened in the middle, so both the site and the file name stay visible. The whole chip is clickable."""
-    PREFIX = "Direct Source:"
+    """'Source:' and the URL in a small chip with a copy icon, like the folder-path chips. Clicking it copies the URL
+    and a small 'Copied' bubble pops up beside it. The text keeps its normal size; the line is capped at MAX_SHARE of the
+    available width and a longer URL is shortened in the middle, so both the site and the file name stay visible."""
+    PREFIX = "Source:"
     MAX_SHARE = 0.85
-    H, PAD, GAP, ARROW, TOP = 26, 10, 8, 8, 0
+    H, PAD, GAP, ARROW, TOP = 30, 12, 6, 9, 0
     LINK = QColor(180, 140, 240)
     LINK_HOVER = QColor(212, 186, 255)
 
@@ -2067,13 +2152,14 @@ class SourceLink(QWidget):
         self.ensurePolished()
         font = QFont(self.font())
         fm = QFontMetrics(font)
-        chrome = fm.horizontalAdvance(self.PREFIX) + self.GAP + 2 * self.PAD + 6 + self.ARROW
+        prefix_w = fm.horizontalAdvance(self.PREFIX)
+        chrome = 2 * self.PAD + prefix_w + self.GAP + 6 + self.ARROW
         shown = fm.elidedText(self.url, Qt.ElideMiddle, max(0, int(self.width() * self.MAX_SHARE) - chrome))
-        return font, fm, fm.horizontalAdvance(self.PREFIX), shown, fm.horizontalAdvance(shown)
+        return font, fm, prefix_w, shown, fm.horizontalAdvance(shown)
 
     def chip_rect(self):
         _, _, prefix_w, _, text_w = self.fitted()
-        return QRectF(prefix_w + self.GAP, self.TOP, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
+        return QRectF(0, self.TOP, 2 * self.PAD + prefix_w + self.GAP + text_w + 6 + self.ARROW, self.H)
 
     def paintEvent(self, _):
         font, fm, prefix_w, shown, text_w = self.fitted()
@@ -2081,9 +2167,7 @@ class SourceLink(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setFont(font)
         y = self.TOP + (self.H - fm.height()) // 2 + fm.ascent()
-        p.setPen(self.palette().windowText().color())
-        p.drawText(0, y, self.PREFIX)
-        chip = QRectF(prefix_w + self.GAP, self.TOP, 2 * self.PAD + text_w + 6 + self.ARROW, self.H)
+        chip = self.chip_rect()
         h = self._hover
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, chip)
@@ -2095,17 +2179,30 @@ class SourceLink(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, int(14 + 14 * h)), hair))
         p.setBrush(Qt.NoBrush)
         p.drawPath(edge)
+        g = int(122 + 30 * h)
+        p.setPen(QColor(g, g, g))
+        p.drawText(int(chip.left() + self.PAD), y, self.PREFIX)
         a, c = self.LINK, self.LINK_HOVER
         col = QColor(int(a.red() + (c.red() - a.red()) * h), int(a.green() + (c.green() - a.green()) * h),
                      int(a.blue() + (c.blue() - a.blue()) * h))
         p.setPen(col)
-        p.drawText(int(chip.left() + self.PAD), y, shown)
-        ax = chip.left() + self.PAD + text_w + 6
+        tx = chip.left() + self.PAD + prefix_w + self.GAP
+        p.drawText(int(tx), y, shown)
+        ix = tx + text_w + 6
         cy = self.TOP + self.H / 2.0
-        p.setPen(QPen(col, 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawLine(QPointF(ax, cy + 3.5), QPointF(ax + 6.5, cy - 3.0))
-        p.drawLine(QPointF(ax + 2.5, cy - 3.5), QPointF(ax + 6.5, cy - 3.5))
-        p.drawLine(QPointF(ax + 6.5, cy - 3.5), QPointF(ax + 6.5, cy + 0.8))
+        p.setPen(QPen(col, 1.3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        back = QPainterPath()
+        back.moveTo(ix + 6.7, cy - 1.9)
+        back.lineTo(ix + 6.7, cy - 3.0)
+        back.quadTo(ix + 6.7, cy - 4.1, ix + 5.6, cy - 4.1)
+        back.lineTo(ix + 1.8, cy - 4.1)
+        back.quadTo(ix + 0.7, cy - 4.1, ix + 0.7, cy - 3.0)
+        back.lineTo(ix + 0.7, cy + 0.8)
+        back.quadTo(ix + 0.7, cy + 1.9, ix + 1.8, cy + 1.9)
+        back.lineTo(ix + 2.6, cy + 1.9)
+        p.drawPath(back)
+        p.drawRoundedRect(QRectF(ix + 2.6, cy - 1.9, 6.0, 6.0), 1.5, 1.5)
 
     def mouseMoveEvent(self, e):
         inside = bool(self.url) and self.chip_rect().contains(e.position())
@@ -2122,7 +2219,15 @@ class SourceLink(QWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and self.url and self.chip_rect().contains(e.position()):
-            QDesktopServices.openUrl(QUrl(self.url))
+            QApplication.clipboard().setText(self.url)
+            self.flash_copied(e.globalPosition().toPoint())
+
+    def flash_copied(self, global_pos):
+        win = self.window()
+        if getattr(self, "_pop", None) is None or not isValid(self._pop):
+            self._pop = CopyPop(win)
+        at = win.mapFromGlobal(global_pos)
+        self._pop.pop(at.x(), at.y())
 
 
 class ActionRow(Row):
@@ -2165,13 +2270,9 @@ class ActionRow(Row):
     def set_info(self, version, size, url=""):
         if not self.sub_inline:
             self.sub_inline = True
-            self.text_col.removeWidget(self.sub)
             self.sub.setWordWrap(False)
             self.sub.setContentsMargins(0, 0, 0, 0)
             self.sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            self.title_label.setMaximumWidth(self.title_adv + 3)
-            self.title_row.takeAt(1)
-            self.title_row.insertWidget(1, self.sub, 1, Qt.AlignVCenter)
             self.text_col.setSpacing(4)
         self.sub.setText(f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else ""))
         self.sub.show()
@@ -3728,14 +3829,14 @@ class PopupBackdrop(QWidget):
         edge = QPainterPath()
         edge.addRoundedRect(line, 12, 12)
         p.setClipPath(path)
-        p.fillPath(path, QColor(20, 20, 20))
+        p.fillPath(path, QColor(13, 13, 13))
         if self.blur is not None:
             win = self.combo.window()
             k = self.blur.width() / max(win.width(), 1)
             origin = win.mapFromGlobal(self.mapToGlobal(QPoint(0, 0)))
             p.drawPixmap(QRectF(self.rect()), self.blur,
                          QRectF(origin.x() * k, origin.y() * k, self.width() * k, self.height() * k))
-            p.fillPath(path, QColor(20, 20, 20, 115))
+            p.fillPath(path, QColor(13, 13, 13, 115))
         p.setClipping(False)
         p.setPen(QPen(QColor(255, 255, 255, 14), hair))
         p.drawPath(edge)
@@ -4676,7 +4777,7 @@ class TitleBar(QWidget):
             p.drawImage(0, py, soft, 0, sy, w, bh)
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             p.setOpacity(1.0)
-            p.fillRect(QRect(0, py, w, bh), QColor(10, 10, 10, tint))
+            p.fillRect(QRect(0, py, w, bh), QColor(11, 11, 11, tint))
         p.end()
         return out, dpr
 
@@ -5454,7 +5555,7 @@ class Kernel(QWidget):
             fm = edit.fontMetrics()
             edit.setFixedSize(fm.horizontalAdvance("0.00") + 30, fm.height() + 16)
             edit.setStyleSheet(
-                "QLineEdit { background: #101010; border: 1px solid #262626; border-radius: 9px; "
+                "QLineEdit { background: #101010; border: 1px solid #1d1d1d; border-radius: 9px; "
                 "padding: 0 4px; selection-background-color: #444444; }"
                 "QLineEdit:focus { border-color: #4a4a4a; }")
             return edit

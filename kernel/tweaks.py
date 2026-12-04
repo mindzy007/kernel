@@ -818,7 +818,6 @@ ACTIVE_CHECKS = {
     "t_sounds": lambda: _reg(HKCU, r"AppEvents\Schemes", "") == ".None",
     "t_mactype": lambda: _mactype_active(),
     "t_cursor": lambda: _reg(HKCU, r"Control Panel\Cursors", "") == "Big Sur",
-    "t_notepad": lambda: _active_notepad(),
     "t_nvidia_profile": lambda: os.path.isfile(NVIDIA_MARKER),
     "t_mouse_accel": lambda: _all_reg(HKCU, r"Control Panel\Mouse",
                                        ("MouseSpeed", "MouseThreshold1", "MouseThreshold2"), "0"),
@@ -905,12 +904,6 @@ def revert_tweak(fn, log):
         set_str(HKCU, r"Control Panel\Cursors", "", "Windows Default")
         set_reg(HKCU, r"Control Panel\Cursors", "Scheme Source", 2)
         ctypes.windll.user32.SystemParametersInfoW(0x0057, 0, None, 3)
-    elif name == "t_notepad":
-        if _notepad_running():
-            raise RuntimeError("Notepad is open. Close Notepad completely, then revert this tweak again.")
-        if not _notepad_restore():
-            log("No saved Notepad settings backup; Notepad will recreate its defaults.")
-        _delete_reg(HKLM, r"SOFTWARE\Policies\WindowsNotepad", "DisableAIFeatures")
     elif name == "t_mouse_accel":
         for value, data in (("MouseSpeed", "1"), ("MouseThreshold1", "6"), ("MouseThreshold2", "10")):
             set_str(HKCU, r"Control Panel\Mouse", value, data)
@@ -1053,170 +1046,6 @@ def t_mactype(log):
     log(f"MacType profile set to {os.path.splitext(os.path.basename(prof))[0]}; tray app started and added to startup.")
 
 
-WINRT_INT32, WINRT_STRING = 100000004, 100000012
-NOTEPAD_FONT = {"FontFamily": "Consolas", "FontSize": 14, "FontStyle": "Regular"}
-NOTEPAD_SETTINGS_DIR = r"%LOCALAPPDATA%\Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\Settings"
-NOTEPAD_BACKUP_DIR = r"%LOCALAPPDATA%\kernel\notepad-settings-backup"
-
-
-def _notepad_files(directory):
-    return glob.glob(os.path.join(os.path.expandvars(directory), "settings.dat*"))
-
-
-def _retry(fn, *args):
-    import time
-    for attempt in range(20):
-        try:
-            return fn(*args)
-        except PermissionError:
-            if attempt == 19:
-                raise
-            time.sleep(0.5)
-
-
-def _notepad_backup():
-    backup = os.path.expandvars(NOTEPAD_BACKUP_DIR)
-    if _notepad_files(NOTEPAD_BACKUP_DIR):
-        return
-    staging = backup + ".tmp"
-    shutil.rmtree(staging, ignore_errors=True)
-    os.makedirs(staging)
-    for f in _notepad_files(NOTEPAD_SETTINGS_DIR):
-        _retry(shutil.copy2, f, staging)
-    shutil.rmtree(backup, ignore_errors=True)
-    os.replace(staging, backup)
-
-
-def _notepad_restore():
-    run(["taskkill", "/f", "/im", "notepad.exe"])
-    for f in _notepad_files(NOTEPAD_SETTINGS_DIR):
-        _retry(os.remove, f)
-    backup = _notepad_files(NOTEPAD_BACKUP_DIR)
-    for f in backup:
-        _retry(shutil.copy2, f, os.path.expandvars(NOTEPAD_SETTINGS_DIR))
-    return bool(backup)
-
-
-def _appkey_open(path, write=False):
-    """Open a packaged app's settings.dat as a private registry root (no admin or hive load needed)."""
-    import ctypes.wintypes as wt
-    adv = ctypes.WinDLL("advapi32")
-    handle = ctypes.c_void_p
-    adv.RegLoadAppKeyW.argtypes = [wt.LPCWSTR, ctypes.POINTER(handle), wt.DWORD, wt.DWORD, wt.DWORD]
-    adv.RegCloseKey.argtypes = [handle]
-    root = handle()
-    err = adv.RegLoadAppKeyW(path, ctypes.byref(root), 0x20006 if write else 0x20019, 0, 0)
-    if err:
-        raise OSError(err, f"Could not open Notepad settings (error {err}).")
-    return adv, root
-
-
-def _notepad_values(path):
-    """Return {name: (registry type, bytes)} for the Notepad font values in a settings.dat."""
-    import ctypes.wintypes as wt
-    adv, root = _appkey_open(path)
-    handle = ctypes.c_void_p
-    adv.RegOpenKeyExW.argtypes = [handle, wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.POINTER(handle)]
-    adv.RegQueryValueExW.argtypes = [handle, wt.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(wt.DWORD),
-                                     ctypes.c_void_p, ctypes.POINTER(wt.DWORD)]
-    out = {}
-    try:
-        key = handle()
-        if adv.RegOpenKeyExW(root, "LocalState", 0, 0x20019, ctypes.byref(key)):
-            return out
-        for name in NOTEPAD_FONT:
-            buf = (ctypes.c_ubyte * 512)()
-            size = wt.DWORD(512)
-            typ = wt.DWORD()
-            if adv.RegQueryValueExW(key, name, None, ctypes.byref(typ), buf, ctypes.byref(size)) == 0:
-                out[name] = (typ.value, bytes(buf[:size.value]))
-        adv.RegCloseKey(key)
-    finally:
-        adv.RegCloseKey(root)
-    return out
-
-
-def _notepad_font_payload(name, value):
-    import struct
-    if name == "FontSize":
-        return WINRT_INT32, struct.pack("<i", value)
-    return WINRT_STRING, value.encode("utf-16-le") + b"\0\0"
-
-
-_notepad_state = [False]
-
-
-def _active_notepad():
-    import tempfile
-    src = _notepad_files(NOTEPAD_SETTINGS_DIR)
-    if not src:
-        return False
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            for f in src:
-                with open(f, "rb") as a, open(os.path.join(tmp, os.path.basename(f)), "wb") as b:
-                    shutil.copyfileobj(a, b)
-            current = _notepad_values(os.path.join(tmp, "settings.dat"))
-        except PermissionError:
-            return _notepad_state[0]
-        except OSError:
-            return False
-    def matches(name, value):
-        typ, want = _notepad_font_payload(name, value)
-        return name in current and current[name][0] == typ and current[name][1][:len(want)] == want
-
-    _notepad_state[0] = all(matches(n, v) for n, v in NOTEPAD_FONT.items())
-    return _notepad_state[0]
-
-
-def _notepad_running():
-    return "notepad.exe" in run(["tasklist", "/FI", "IMAGENAME eq Notepad.exe", "/NH"]).lower()
-
-
-def t_notepad(log):
-    pkg = os.path.join(os.path.expandvars(NOTEPAD_SETTINGS_DIR), "settings.dat")
-    if not os.path.isfile(pkg):
-        raise RuntimeError("Notepad settings not found. Open Notepad once, then try again.")
-    if _notepad_running():
-        raise RuntimeError("Notepad is open. Close Notepad completely, then apply this tweak again.")
-    _notepad_backup()
-    try:
-        _write_notepad_font(pkg)
-        if not _active_notepad():
-            raise RuntimeError("Notepad font settings did not save correctly. "
-                               "Make sure Notepad is fully closed, then try again.")
-        log("Notepad font set to Consolas, Regular, 14.")
-    except Exception:
-        _notepad_restore()
-        log("Notepad settings rolled back to the original.")
-        raise
-
-
-def _write_notepad_font(pkg):
-    import ctypes.wintypes as wt
-    import struct
-    import time
-    adv, root = _appkey_open(pkg, write=True)
-    handle = ctypes.c_void_p
-    adv.RegCreateKeyExW.argtypes = [handle, wt.LPCWSTR, wt.DWORD, wt.LPCWSTR, wt.DWORD, wt.DWORD,
-                                    ctypes.c_void_p, ctypes.POINTER(handle), ctypes.c_void_p]
-    adv.RegSetValueExW.argtypes = [handle, wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_char_p, wt.DWORD]
-    stamp = struct.pack("<Q", int(time.time() * 1e7) + 116444736000000000)
-    try:
-        key = handle()
-        err = adv.RegCreateKeyExW(root, "LocalState", 0, None, 0, 0x20006, None, ctypes.byref(key), None)
-        if err:
-            raise OSError(err, f"Could not open Notepad settings (error {err}).")
-        for name, value in NOTEPAD_FONT.items():
-            typ, data = _notepad_font_payload(name, value)
-            data += stamp
-            err = adv.RegSetValueExW(key, name, 0, typ, data, len(data))
-            if err:
-                raise OSError(err, f"Could not write {name} (error {err}).")
-        adv.RegCloseKey(key)
-    finally:
-        adv.RegCloseKey(root)
-
 CURSOR_SLOTS = [
     ("Arrow", "arrow.cur"), ("Help", "helpsel.cur"), ("AppStarting", "working.ani"), ("Wait", "busy.ani"),
     ("Crosshair", "cross.cur"), ("IBeam", "text.cur"), ("NWPen", "pen.cur"), ("No", "unavail.cur"),
@@ -1348,7 +1177,6 @@ TASKS = [
     ("Appearance", "MacType settings", "Use the CRT default profile (MacType must be installed)", t_mactype),
     ("Appearance", "Big Sur Cursor", "Install the Big Sur cursor pack and apply it as your cursor scheme", t_cursor),
     ("NVIDIA", "NVIDIA Profile", "Applies a minimal and optimized NVIDIA Profile Inspector config.", t_nvidia_profile),
-    ("Appearance", "Notepad settings", "Set Notepad's font to Consolas Regular 14", t_notepad),
     ("Input", "Disable enhanced mouse precision", "Turns off pointer acceleration for consistent aim", t_mouse_accel),
     ("Input", "Disable Sticky Keys", "Stops the popup when Shift is pressed five times", t_sticky_keys),
     ("Performance", "Enable Game Mode", "Prioritizes games and limits background activity", t_game_mode),
