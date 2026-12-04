@@ -3510,8 +3510,6 @@ class SearchDock(QWidget):
     HOVER_SCALE = 0.45
     PAD_X, PAD_Y = 16, 2
     WIDTH = 700
-    SUGGESTIONS = ("OBS Studio", "Discord", "Steam", "VLC", "Visual Studio Code", "7-Zip",
-                   "Firefox", "Notepad++", "Audacity", "Python")
 
     def __init__(self, page, edit, extra=None):
         super().__init__(page.parentWidget())
@@ -3560,18 +3558,13 @@ class SearchDock(QWidget):
         if app:
             app.focusChanged.connect(self.focus_changed)
         self.edit.installEventFilter(self)
-        self.typing_i, self.typing_n, self.typing_mode = 0, 0, "type"
         self.ph_x = 30.0
-        self.ph_text, self.ph_alpha = "", 1.0
+        self.ph_text, self.ph_alpha = "Search", 1.0
         edit.setPlaceholderText("")
         self.ph_anim = QVariantAnimation(self)
         self.ph_anim.setEasingCurve(QEasingCurve.OutCubic)
         self.ph_anim.valueChanged.connect(self._set_ph_alpha)
         edit.textChanged.connect(lambda _t: self.fade_placeholder(self.edit.hasFocus()))
-        self.typer = QTimer(self)
-        self.typer.setSingleShot(True)
-        self.typer.timeout.connect(self.type_step)
-        self.typer.start(900)
 
     def _set_ph_alpha(self, v):
         self.ph_alpha = float(v)
@@ -3588,28 +3581,6 @@ class SearchDock(QWidget):
         self.ph_anim.setEndValue(target)
         self.ph_anim.setDuration(70 if target == 0.0 else 320)
         self.ph_anim.start()
-
-    def type_step(self):
-        """Placeholder typewriter: types an app name, holds, deletes it slowly, moves to the next."""
-        word = self.SUGGESTIONS[self.typing_i % len(self.SUGGESTIONS)]
-        delay = 600
-        if not self.edit.text() and self.isVisible() and not WindowState.moving:
-            if self.typing_mode == "type":
-                self.typing_n += 1
-                delay = 70 + (self.typing_n * 37) % 45
-                if self.typing_n >= len(word):
-                    self.typing_mode, delay = "hold", 1500
-            elif self.typing_mode == "hold":
-                self.typing_mode, delay = "delete", 200
-            else:
-                self.typing_n -= 1
-                delay = 55
-                if self.typing_n <= 0:
-                    self.typing_n, self.typing_mode, delay = 0, "type", 450
-                    self.typing_i += 1
-            self.ph_text = word[:self.typing_n]
-            self.update()
-        self.typer.start(delay)
 
     def focus_changed(self, old, new):
         if old is self.edit or new is self.edit:
