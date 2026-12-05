@@ -20,7 +20,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGradient, QFontMetrics, QFontMetricsF, QIcon, QTransform, QImage, QLinearGradient,
-    QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTextBlockFormat,
+    QKeySequence, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTextBlockFormat,
     QTextCharFormat, QTextCursor,
 )
 from PySide6.QtWidgets import (
@@ -79,7 +79,7 @@ QLineEdit#search:focus {{ border-color: #4a4a4a; }}
 #row {{ background: transparent; border: none; border-radius: 14px; }}
 QPlainTextEdit, QTextEdit#logView {{ background: transparent; border: 1px solid {BORDER}; border-radius: 12px; padding: 12px;
                  font-family: 'Cascadia Mono', Consolas; font-size: 13px; color: #bdbdbd; }}
-QTextEdit#logView {{ padding: 12px 24px 12px 12px; }}
+QTextEdit#logView {{ padding: 10px; selection-background-color: #4a4a4a; selection-color: #ffffff; }}
 #metric {{ background: #101010; border: 1px solid {BORDER}; border-radius: 12px; }}
 #metricValue {{ font-size: 22px; font-weight: 500; }}
 #attention {{ background: #100e08; border: 1px solid #55421c; border-radius: 14px; }}
@@ -476,11 +476,12 @@ class AnimButton(QPushButton):
 
 
 class LogView(QTextEdit):
-    """Log box. Task headers ("== Name"), their detail lines, failures and "Completed @ HH:MM:SS" are styled and spaced apart so
+    """Log box. Task headers ("== Name"), their detail lines, failures and the "Completed @ HH:MM:SS" line that closes each are styled and spaced apart so
     each item reads as its own group. The Copy and Clear buttons are plain widgets: the page places them. It is
     a QTextEdit rather than a QPlainTextEdit because that one scrolls a whole line at a time, so wheel scrolling
     could not be eased."""
     HEADER, DETAIL, FAILED, DONE = (242, 242, 242), (160, 160, 160), (240, 124, 124), (122, 200, 146)
+    PAD_X, PAD_Y, GAP, HINT_W = 16, 14, 6, 92
 
     def __init__(self, clearable=True):
         super().__init__()
@@ -494,26 +495,216 @@ class LogView(QTextEdit):
         self.clear_btn.setVisible(clearable)
         self.copy_label = "Copy"
         self.copy_btn.clicked.connect(self.copy_all)
-        self.clear_btn.clicked.connect(self.clear)
+        self.clear_btn.clicked.connect(self.reset)
+        self._hover, self._copied, self._copy_id = None, None, 0
+        self._levels, self._anims = {}, {}
+        self.hint_font = QFont(QApplication.font())
+        self.hint_font.setPixelSize(13)
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
+        self.document().setDocumentMargin(self.PAD_Y)
+        self.verticalScrollBar().valueChanged.connect(lambda _=0: self.refresh_hover())
 
-    def line_formats(self, text, first):
+    # One log "item" is a task header with its detail lines and the "Completed @" / "Failed @" line that closes
+    # it; loose lines after a closing line form an item of their own. Hovering an item lights it up with a
+    # "Click to copy" hint, and clicking anywhere on it copies it.
+    @staticmethod
+    def is_closing(text):
+        return text.startswith("Completed @") or text.startswith("Failed @")
+
+    def is_item_start(self, block):
+        if block.text().startswith("== "):
+            return True
+        prev = block.previous()
+        return (not prev.isValid()) or self.is_closing(prev.text())
+
+    def item_range(self, block):
+        start = block
+        while not self.is_item_start(start):
+            start = start.previous()
+        end = block
+        while not self.is_closing(end.text()):
+            nxt = end.next()
+            if not nxt.isValid() or self.is_item_start(nxt):
+                break
+            end = nxt
+        return start.position(), end.position() + end.length() - 1
+
+    def item_at(self, pos):
+        """The item under a viewport point, or None over empty space below the text."""
+        if self.document().isEmpty() or pos.y() + self.verticalScrollBar().value() > self.document().size().height():
+            return None
+        item = self.item_range(self.cursorForPosition(pos).block())
+        r = self.box_rect(item)
+        return item if r is not None and r.contains(QPointF(pos)) else None
+
+    def fade(self, item, end, ms):
+        old = self._anims.pop(item, None)
+        if old is not None:
+            old.stop()
+        anim = QVariantAnimation(self)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.setDuration(ms)
+        anim.setStartValue(self._levels.get(item, 0.0))
+        anim.setEndValue(end)
+        anim.valueChanged.connect(lambda v, item=item: self.set_level(item, float(v)))
+        anim.finished.connect(lambda item=item, anim=anim: self.fade_done(item, anim))
+        self._anims[item] = anim
+        anim.start()
+
+    def set_level(self, item, v):
+        self._levels[item] = v
+        self.viewport().update()
+
+    def fade_done(self, item, anim):
+        if self._anims.get(item) is anim:
+            del self._anims[item]
+            if self._levels.get(item, 0.0) <= 0.001:
+                self._levels.pop(item, None)
+        anim.deleteLater()
+
+    def refresh_hover(self):
+        if QApplication.mouseButtons() & Qt.LeftButton or not self.viewport().underMouse():
+            return
+        self.set_hover(self.item_at(self.viewport().mapFromGlobal(QCursor.pos())))
+
+    def set_hover(self, item):
+        if item != self._hover:
+            prev, self._hover = self._hover, item
+            self.viewport().setCursor(Qt.PointingHandCursor if item else Qt.IBeamCursor)
+            if prev is not None:
+                self.fade(prev, 0.0, 200 if item is not None else 240)
+            if item is not None:
+                self.fade(item, 1.0, 160)
+            self.viewport().update()
+
+    def reset(self):
+        for anim in list(self._anims.values()):
+            anim.stop()
+        self._anims.clear()
+        self._levels.clear()
+        self._hover = self._copied = None
+        self.clear()
+
+    def _rect_at(self, pos):
+        cur = QTextCursor(self.document())
+        cur.setPosition(min(pos, max(0, self.document().characterCount() - 1)))
+        return self.cursorRect(cur)
+
+    def box_rect(self, item):
+        """An item as one uniform rounded box spanning the full width, in viewport coordinates."""
+        if item is None or item[1] > self.document().characterCount():
+            return None
+        top = self._rect_at(item[0]).top() - self.PAD_Y
+        bottom = self._rect_at(item[1]).bottom() + self.PAD_Y
+        return QRectF(0, top, self.viewport().width(), bottom - top)
+
+    def paintEvent(self, e):
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        for item, level in list(self._levels.items()):
+            if level > 0.001:
+                r = self.box_rect(item)
+                if r is not None:
+                    p.setBrush(QColor(255, 255, 255, int(HoverFrame.HOVER_LEVEL * level)))
+                    p.drawRoundedRect(r, 14, 14)
+        p.end()
+        super().paintEvent(e)
+        hints = []
+        if self._copied is not None:
+            hints.append((self._copied, "Copied", QColor("#7ee0a0")))
+        if self._hover is not None and self._hover != self._copied:
+            hints.append((self._hover, "Click to copy", QColor(MUTED)))
+        if hints:
+            q = QPainter(self.viewport())
+            q.setRenderHint(QPainter.TextAntialiasing)
+            q.setFont(self.hint_font)
+            for item, text, color in hints:
+                r = self.box_rect(item)
+                if r is None:
+                    continue
+                line = self._rect_at(item[0])
+                q.setPen(color)
+                q.drawText(QRectF(r.right() - self.PAD_X - self.HINT_W, line.top(), self.HINT_W, line.height()),
+                           Qt.AlignRight | Qt.AlignVCenter, text)
+            q.end()
+
+    def copy_item(self, item=None):
+        """Copy the given item, else the hovered one, and show "Copied" on it for a moment."""
+        item = item if item is not None else self._hover
+        if item is None:
+            return
+        cur = QTextCursor(self.document())
+        cur.setPosition(item[0])
+        cur.setPosition(min(item[1], max(0, self.document().characterCount() - 1)), QTextCursor.KeepAnchor)
+        QApplication.clipboard().setText(cur.selection().toPlainText())
+        self._copied = item
+        self._copy_id += 1
+        copy_id = self._copy_id
+        self.fade(item, 1.0, 60)
+        QTimer.singleShot(1200, lambda: self.copy_done(copy_id))
+        self.viewport().update()
+
+    def copy_done(self, copy_id):
+        if isValid(self) and self._copy_id == copy_id:
+            self._copied = None
+            self.viewport().update()
+
+    def keyPressEvent(self, e):
+        if self._hover is not None and e.matches(QKeySequence.Copy) and not self.textCursor().hasSelection():
+            self.copy_item()
+            return
+        super().keyPressEvent(e)
+
+    def leaveEvent(self, e):
+        self.set_hover(None)
+        super().leaveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        super().mouseMoveEvent(e)
+        if not (e.buttons() & Qt.LeftButton):
+            self.set_hover(self.item_at(e.position().toPoint()))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            item = self.item_at(e.position().toPoint())
+            if item is not None:
+                self.copy_item(item)
+                e.accept()
+                return
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        self.mousePressEvent(e)
+
+    def line_formats(self, text, first, after_close=False):
         """Block and character format for one log line."""
         bf, cf = QTextBlockFormat(), QTextCharFormat()
+        gap = 2 * self.PAD_Y + self.GAP
+        side = self.PAD_X - self.PAD_Y
+        lead = gap if after_close and not first else None
+        bf.setRightMargin(side)
         if text.startswith("== "):
-            bf.setTopMargin(0 if first else 20)
+            bf.setLeftMargin(side)
+            bf.setRightMargin(side + self.HINT_W + 14)
+            bf.setTopMargin(0 if first else gap)
             bf.setBottomMargin(5)
             cf.setForeground(QBrush(QColor(*self.HEADER)))
             cf.setFontWeight(QFont.DemiBold)
         elif text.startswith("FAILED"):
-            bf.setLeftMargin(14)
-            bf.setTopMargin(2)
+            bf.setLeftMargin(side + 14)
+            bf.setTopMargin(lead if lead is not None else 2)
             bf.setBottomMargin(2)
             cf.setForeground(QBrush(QColor(*self.FAILED)))
-        elif text.startswith("Completed @"):
-            bf.setTopMargin(0 if first else 20)
-            cf.setForeground(QBrush(QColor(*self.DONE)))
+        elif self.is_closing(text):
+            bf.setLeftMargin(side + 14)
+            bf.setTopMargin(lead if lead is not None else 4)
+            bf.setBottomMargin(2)
+            cf.setForeground(QBrush(QColor(*(self.DONE if text.startswith("Completed") else self.FAILED))))
         else:
-            bf.setLeftMargin(14)
+            bf.setLeftMargin(side + 14)
+            bf.setTopMargin(lead if lead is not None else 0)
             bf.setBottomMargin(2)
             cf.setForeground(QBrush(QColor(*self.DETAIL)))
         return bf, cf
@@ -525,8 +716,9 @@ class LogView(QTextEdit):
         cursor.movePosition(QTextCursor.End)
         for line in str(text).split("\n"):
             first = self.document().isEmpty()
+            after_close = not first and self.is_closing(self.document().lastBlock().text())
             try:
-                bf, cf = self.line_formats(line, first)
+                bf, cf = self.line_formats(line, first, after_close)
             except Exception:
                 # Styling must never swallow a log line: fall back to plain text.
                 if not first:
@@ -540,6 +732,7 @@ class LogView(QTextEdit):
             cursor.insertText(line, cf)
         if follow:
             bar.setValue(bar.maximum())
+        self.refresh_hover()
 
     def flash_copied(self):
         self.copy_btn.setText("Copied")
@@ -7745,6 +7938,7 @@ class Kernel(QWidget):
             for name, fn, target in operations:
                 log(f"== {'Apply ' if target else 'Revert '}{name}")
                 use_log(log, name)
+                ok = True
                 try:
                     if is_active(fn) == target:
                         log(f"Skipped {name}: already {'active' if target else 'inactive'}.")
@@ -7753,13 +7947,14 @@ class Kernel(QWidget):
                     else:
                         fn(log)
                 except Exception as e:
+                    ok = False
                     tb = e.__traceback__
                     while tb.tb_next:
                         tb = tb.tb_next
                     log(f"FAILED: {e} (at {os.path.basename(tb.tb_frame.f_code.co_filename)}:"
                         f"{tb.tb_lineno} in {tb.tb_frame.f_code.co_name})")
+                log(f"{'Completed' if ok else 'Failed'} @ {clock_text()}")
             use_log(None)
-            log(f"Completed @ {clock_text()}")
             return True
         self.tweak_job = Job("Tweaks", "task", fn=work, hidden=True)
         self.tweak_job.changed.connect(self.tweaks_changed)
