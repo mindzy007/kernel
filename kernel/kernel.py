@@ -4376,7 +4376,7 @@ class SegmentedFilter(QWidget):
         self.flat = flat
         self.area = None
         if flat:
-            self.PAD = 10
+            self.PAD = 6
         if radius is not None:
             self.RADIUS = radius
         self.options = options
