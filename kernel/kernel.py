@@ -5364,6 +5364,8 @@ class Kernel(QWidget):
             threading.Thread(target=self.icon_loop, daemon=True).start()
         self.anim = None
         self.tweak_job = None
+        self.tweak_key = None
+        self.tweak_queue = []
 
         self.setObjectName("window")
         self.setWindowTitle("Kernel")
@@ -7920,8 +7922,18 @@ class Kernel(QWidget):
         self.run_operations([(name, fn, False) for name, fn in sel])
 
     def run_operations(self, operations):
-        if not operations or (self.tweak_job and self.tweak_job.active):
+        if not operations:
             return
+        key = tuple((fn.__name__, target) for _, fn, target in operations)
+        if self.tweak_job and self.tweak_job.active:
+            if key != self.tweak_key and all(key != k for k, _ in self.tweak_queue):
+                self.tweak_queue.append((key, operations))
+            if self.result_popup.isVisible():
+                self.result_popup.bump()
+            else:
+                self.show_result("Applying", self.tweak_title or "", None)
+            return
+        self.tweak_key = key
         self.tweak_operation_fns = {fn for _, fn, _ in operations}
         names = [name for name, _, _ in operations]
         title = ", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")
@@ -7960,6 +7972,10 @@ class Kernel(QWidget):
         self.tweak_job.changed.connect(self.tweaks_changed)
         self.jobs.submit(self.tweak_job)
 
+    def run_queued(self):
+        if self.tweak_queue and not (self.tweak_job and self.tweak_job.active):
+            self.run_operations(self.tweak_queue.pop(0)[1])
+
     def show_result(self, title, sub, ok=True):
         """Slide the result badge in at the top of the window (the old behaviour was to jump to Activity).
         ok: True success, False failure, None still working."""
@@ -7989,6 +8005,8 @@ class Kernel(QWidget):
                     head = "Applied" if targets == {True} else "Reverted" if targets == {False} else "Done"
                     self.result_popup.show_text(head, self.tweak_title, True)
                 self.tweak_title = None
+                if self.tweak_queue:
+                    QTimer.singleShot(700, self.run_queued)
             self.refresh_tweak_rows()
             self.save_applied_states()
             self.cfg.save()
