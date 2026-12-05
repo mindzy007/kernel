@@ -1251,7 +1251,7 @@ class PillLabel(QWidget):
 class PathChip(QWidget):
     """Button-like chip: "Open in Explorer" plus the folder path. Fades a brighter fill in on hover."""
     clicked = Signal()
-    PAD, GAP, H = 12, 10, 30
+    PAD, GAP, H = 10, 10, 30
 
     def __init__(self, path, dark=False):
         super().__init__()
@@ -1341,7 +1341,8 @@ class PathChip(QWidget):
             p.setFont(self.font())
             g = int(138 + 34 * h)
             p.setPen(QColor(g, g, g))
-            p.drawText(QRectF(self.PAD, 0, tw + 2, self.height()), Qt.AlignVCenter | Qt.AlignLeft, text)
+            baseline = (self.height() - fm.height()) // 2 + fm.ascent()
+            p.drawText(int(self.PAD), baseline, text)
 
 
 class UpdateBar(QWidget):
@@ -2214,7 +2215,7 @@ class SourceLink(QWidget):
     available width and a longer URL is shortened in the middle, so both the site and the file name stay visible."""
     PREFIX = "Source:"
     MAX_SHARE = 0.85
-    H, PAD, GAP, ARROW, TOP = 30, 12, 6, 9, 0
+    H, PAD, GAP, ARROW, TOP = 30, 10, 6, 8, 0
     LINK = QColor(180, 140, 240)
     LINK_HOVER = QColor(212, 186, 255)
 
@@ -7194,12 +7195,6 @@ class Kernel(QWidget):
         self.update_checked.connect(self.show_update_result)
         page.add(self.about_row)
 
-        import platform
-        try:
-            import PySide6
-            qt_name = f"PySide6 {PySide6.__version__} (LGPL-3.0)"
-        except Exception:
-            qt_name = "PySide6 (LGPL-3.0)"
         page.col.addSpacing(34)
         links = QHBoxLayout()
         links.setContentsMargins(0, 0, 0, 0)
@@ -7213,12 +7208,6 @@ class Kernel(QWidget):
                 "100% optional. Kernel is free and always will be; donations help keep it going."))
         links.addStretch(1)
         page.col.addLayout(links)
-        page.col.addSpacing(10)
-        built = QLabel(f"Python {platform.python_version()} (PSF)  ·  {qt_name}")
-        built.setObjectName("muted")
-        built.setStyleSheet("color: #5a5a5a; font-size: 12px;")
-        built.setAlignment(Qt.AlignHCenter)
-        page.col.addWidget(built)
         page.col.addStretch()
         return page
 
