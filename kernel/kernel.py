@@ -16,11 +16,12 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 from PySide6.QtCore import (
     Property, QAbstractAnimation, QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPointF, QVariantAnimation,
-    QPropertyAnimation, QRect, QRectF, Qt, QTimer, QUrl, Signal, QSize, QSizeF,
+    QPropertyAnimation, QRect, QRectF, Qt, QTimer, QUrl, Signal, QSize, QSizeF, QLocale, QTime,
 )
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGradient, QFontMetrics, QFontMetricsF, QIcon, QTransform, QImage, QLinearGradient,
-    QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTextCursor,
+    QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTextBlockFormat,
+    QTextCharFormat, QTextCursor,
 )
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QButtonGroup, QFileDialog, QFrame, QGraphicsBlurEffect, QGraphicsDropShadowEffect, QGraphicsEffect,
@@ -188,6 +189,20 @@ def glyph_icon(ch, size=20, on_color=TEXT):
         p.end()
         icon.addPixmap(pm, mode, state)
     return icon
+
+
+def clock_text():
+    """The current time with seconds, in the PC's own regional format (12-hour with AM/PM or 24-hour)."""
+    try:
+        loc = QLocale.system()
+        fmt = loc.timeFormat(QLocale.LongFormat).rstrip()
+        while fmt.endswith("t"):  # Qt's long format ends with the time zone; drop it
+            fmt = fmt[:-1].rstrip()
+        if "s" not in fmt:
+            fmt = "h:mm:ss AP" if "AP" in fmt.upper() else "HH:mm:ss"
+        return loc.toString(QTime.currentTime(), fmt)
+    except Exception:
+        return time.strftime("%H:%M:%S")
 
 
 def draw_link_icon(p, name, rect, color):
@@ -461,8 +476,11 @@ class AnimButton(QPushButton):
 
 
 class LogView(QTextEdit):
-    """Log box with Copy and Clear buttons floating in its bottom-left corner. It is a QTextEdit rather than a
-    QPlainTextEdit because that one scrolls a whole line at a time, so wheel scrolling could not be eased."""
+    """Log box. Task headers ("== Name"), their detail lines, failures and "Completed @ HH:MM:SS" are styled and spaced apart so
+    each item reads as its own group. The Copy and Clear buttons are plain widgets: the page places them. It is
+    a QTextEdit rather than a QPlainTextEdit because that one scrolls a whole line at a time, so wheel scrolling
+    could not be eased."""
+    HEADER, DETAIL, FAILED, DONE = (242, 242, 242), (160, 160, 160), (240, 124, 124), (122, 200, 146)
 
     def __init__(self, clearable=True):
         super().__init__()
@@ -471,22 +489,55 @@ class LogView(QTextEdit):
         self.copy_btn = Button("Copy")
         self.clear_btn = Button("Clear")
         for b in (self.copy_btn, self.clear_btn):
-            b.setParent(self)
             b.setCursor(Qt.PointingHandCursor)
-            b.show()
+            b.setFixedWidth(88)
         self.clear_btn.setVisible(clearable)
         self.copy_label = "Copy"
         self.copy_btn.clicked.connect(self.copy_all)
         self.clear_btn.clicked.connect(self.clear)
+
+    def line_formats(self, text, first):
+        """Block and character format for one log line."""
+        bf, cf = QTextBlockFormat(), QTextCharFormat()
+        if text.startswith("== "):
+            bf.setTopMargin(0 if first else 20)
+            bf.setBottomMargin(5)
+            cf.setForeground(QBrush(QColor(*self.HEADER)))
+            cf.setFontWeight(QFont.DemiBold)
+        elif text.startswith("FAILED"):
+            bf.setLeftMargin(14)
+            bf.setTopMargin(2)
+            bf.setBottomMargin(2)
+            cf.setForeground(QBrush(QColor(*self.FAILED)))
+        elif text.startswith("Completed @"):
+            bf.setTopMargin(0 if first else 20)
+            cf.setForeground(QBrush(QColor(*self.DONE)))
+        else:
+            bf.setLeftMargin(14)
+            bf.setBottomMargin(2)
+            cf.setForeground(QBrush(QColor(*self.DETAIL)))
+        return bf, cf
 
     def appendPlainText(self, text):
         bar = self.verticalScrollBar()
         follow = bar.value() >= bar.maximum() - 4
         cursor = QTextCursor(self.document())
         cursor.movePosition(QTextCursor.End)
-        if not self.document().isEmpty():
-            cursor.insertBlock()
-        cursor.insertText(text)
+        for line in str(text).split("\n"):
+            first = self.document().isEmpty()
+            try:
+                bf, cf = self.line_formats(line, first)
+            except Exception:
+                # Styling must never swallow a log line: fall back to plain text.
+                if not first:
+                    cursor.insertBlock()
+                cursor.insertText(line)
+                continue
+            if first:
+                cursor.setBlockFormat(bf)
+            else:
+                cursor.insertBlock(bf, cf)
+            cursor.insertText(line, cf)
         if follow:
             bar.setValue(bar.maximum())
 
@@ -497,18 +548,6 @@ class LogView(QTextEdit):
     def copy_all(self):
         QApplication.clipboard().setText(self.toPlainText())
         self.flash_copied()
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        x = 12
-        for b in (self.copy_btn, self.clear_btn):
-            if b.isHidden():
-                continue
-            b.setFixedWidth(88)
-            b.adjustSize()
-            b.move(x, self.height() - b.height() - 12)
-            b.raise_()
-            x += b.width() + 8
 
 
 class Button(AnimButton):
@@ -6755,6 +6794,13 @@ class Kernel(QWidget):
         SmoothScroller(self.log)
         self.log_bar = IOSScrollBar(self.log, top=10, bottom=10)
         pl.addWidget(self.log, 1)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 12, 0, 0)
+        buttons.setSpacing(8)
+        buttons.addWidget(self.log.copy_btn)
+        buttons.addWidget(self.log.clear_btn)
+        buttons.addStretch(1)
+        pl.addLayout(buttons)
         return page
 
     def add_monitor(self, page):
@@ -7713,7 +7759,7 @@ class Kernel(QWidget):
                     log(f"FAILED: {e} (at {os.path.basename(tb.tb_frame.f_code.co_filename)}:"
                         f"{tb.tb_lineno} in {tb.tb_frame.f_code.co_name})")
             use_log(None)
-            log("Done.")
+            log(f"Completed @ {clock_text()}")
             return True
         self.tweak_job = Job("Tweaks", "task", fn=work, hidden=True)
         self.tweak_job.changed.connect(self.tweaks_changed)
