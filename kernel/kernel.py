@@ -55,10 +55,7 @@ TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3, 2, 0, 5
 TINT = 140
 BAND = 2
 CACHE_MARGIN = 120
-ACCENTS = (("White", "#ffffff"), ("Blue", "#5b9cff"), ("Violet", "#a78bfa"), ("Pink", "#ff7ab8"),
-           ("Green", "#4fd08a"), ("Amber", "#ffb454"), ("Red", "#ff6b6b"))
 BAR_TRACK_COLOR = "#1e1e22"
-SHOW_NAV_INDICATOR = False
 UI_SCALES = ((0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%"))
 UI_SCALE = 1.0
 
@@ -514,7 +511,6 @@ class Config:
         self.smooth_scroll = True
         self.cpu_temp_mode = "average"
         self.caption_style = "windows"
-        self.accent = ACCENTS[0][1]
         self.ui_scale = 1.0
         self.kernel_installs = {}
         self.nvidia_displays = {}
@@ -549,8 +545,6 @@ class Config:
                     self.kernel_installs[pkg] = {"name": rec["name"], "display": [x for x in rec["display"] if isinstance(x, str)]}
         if isinstance(d.get("ui_scale"), (int, float)) and not isinstance(d["ui_scale"], bool) and 0.75 <= d["ui_scale"] <= 2.0:
             self.ui_scale = float(d["ui_scale"])
-        if isinstance(d.get("accent"), str) and d["accent"].lower() in [c for _, c in ACCENTS]:
-            self.accent = d["accent"].lower()
         gamma_ok = lambda g: type(g) is int and 40 <= g <= 280
         contrast_ok = lambda c: type(c) is int and 0 <= c <= 100
         if gamma_ok(d.get("nvidia_gamma")) and contrast_ok(d.get("nvidia_contrast")):
@@ -577,7 +571,6 @@ class Config:
                            "download_dir": self.download_dir,
                            "smooth_scroll": self.smooth_scroll,
                            "cpu_temp_mode": self.cpu_temp_mode,
-                           "accent": self.accent,
                            "ui_scale": self.ui_scale,
                            "kernel_installs": self.kernel_installs,
                            "caption_style": self.caption_style,
@@ -962,8 +955,6 @@ class Button(AnimButton):
     KINDS = {
         "ghost": dict(base=(17, 17, 17), text=(240, 240, 240), size=15, weight=QFont.Normal,
                       px=22, py=11, r=11, dis=(13, 13, 13), dis_text=(90, 90, 90)),
-        "accent": dict(base=(236, 90, 190), text=(255, 255, 255), size=15, weight=QFont.Medium,
-                       px=36, py=15, r=16, dis=(30, 30, 30), dis_text=(100, 100, 100)),
     }
     KINDS["pill"] = KINDS["ghost"]
 
@@ -997,60 +988,15 @@ class Button(AnimButton):
     def sizeHint(self):
         fm = QFontMetrics(self.font())
         w = fm.horizontalAdvance(self.text().strip()) + self.k["px"] * 2
-        if self.kind == "accent":
-            w = fm.horizontalAdvance(self.text().strip()) + 72
         if not self.icon().isNull():
             w += self.iconSize().width() + 8
         return QSize(w, fm.height() + self.k["py"] * 2)
-
-    def accent_brush(self, r, dark):
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0.0, QColor(*(int(c * dark) for c in (240, 98, 190))))
-        g.setColorAt(1.0, QColor(*(int(c * dark) for c in (176, 98, 240))))
-        return QBrush(g)
-
-    def paintAccent(self, p, on):
-        dark = 1.0 - 0.08 * self._press
-        t = self._enable
-        mix = lambda a, b: tuple(lerp(x, y, t) for x, y in zip(a, b))
-        r = device_snap(self, QRectF(self.rect()))
-        p.save()
-        self.squish(p)
-        path = QPainterPath()
-        path.addRoundedRect(r, r.height() / 2, r.height() / 2)
-        top = mix((37, 37, 41), (78, 61, 110))
-        bottom = mix((29, 29, 33), (61, 48, 89))
-        g = QLinearGradient(r.topLeft(), r.bottomLeft())
-        g.setColorAt(0.0, QColor(*(int(c * dark) for c in top)))
-        g.setColorAt(1.0, QColor(*(int(c * dark) for c in bottom)))
-        p.fillPath(path, QBrush(g))
-        strength = self._hover * t
-        if strength > 0.001:
-            p.setClipPath(path)
-            glow = QRadialGradient(self._cursor_pos, self.width() * 0.9)
-            glow.setColorAt(0.0, QColor(214, 172, 255, int(105 * strength)))
-            glow.setColorAt(0.4, QColor(170, 120, 240, int(46 * strength)))
-            glow.setColorAt(1.0, QColor(140, 92, 220, 0))
-            p.fillRect(self.rect(), QBrush(glow))
-            p.setClipping(False)
-        edge = QLinearGradient(r.topLeft(), r.bottomLeft())
-        edge.setColorAt(0.0, QColor(255, 255, 255, int(lerp(18, 34 + 20 * self._hover, t))))
-        edge.setColorAt(1.0, QColor(255, 255, 255, int(lerp(10, 16 + 12 * self._hover, t))))
-        p.setPen(QPen(QBrush(edge), 1.0 / self.devicePixelRatioF()))
-        p.drawPath(path)
-        p.restore()
-        p.setFont(self.font())
-        p.setPen(QColor(*(int(c) for c in mix((128, 128, 134), (255, 255, 255)))))
-        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text().strip())
 
     def paintEvent(self, _):
         k = self.k
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
         on = self.isEnabled()
-        if self.kind == "accent":
-            self.paintAccent(p, on)
-            return
         lit = self.kind == "pill" and self.isChecked()
         if not on:
             base, text = k["dis"], k["dis_text"]
@@ -1068,26 +1014,23 @@ class Button(AnimButton):
         path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), k["r"], k["r"])
         p.save()
         self.squish(p)
-        if on and self.kind == "accent":
-            p.fillPath(path, self.accent_brush(r, dark))
+        if self.kind == "pill" and self.backdrop and not lit and on:
+            pm, src = self.backdrop
+            p.setClipPath(path)
+            p.fillPath(path, QColor(*(int(c) for c in base)))
+            p.drawPixmap(r, pm, src)
+            p.fillPath(path, QColor(*(int(c) for c in base), 110))
+            p.setClipping(False)
         else:
-            if self.kind == "pill" and self.backdrop and not lit and on:
-                pm, src = self.backdrop
-                p.setClipPath(path)
-                p.fillPath(path, QColor(*(int(c) for c in base)))
-                p.drawPixmap(r, pm, src)
-                p.fillPath(path, QColor(*(int(c) for c in base), 110))
-                p.setClipping(False)
-            else:
-                p.fillPath(path, QColor(*(int(c) for c in base)))
-            if on and not lit:
-                inner = QPainterPath()
-                inner.addRoundedRect(r.adjusted(1, 1, -1, -1), k["r"] - 1, k["r"] - 1)
-                self.spotlight(p, inner, 95, BUTTON_GLOW)
-            edge = QPainterPath()
-            edge.addRoundedRect(line, k["r"], k["r"])
-            p.setPen(QPen(QColor(255, 255, 255, 14), hair))
-            p.drawPath(edge)
+            p.fillPath(path, QColor(*(int(c) for c in base)))
+        if on and not lit:
+            inner = QPainterPath()
+            inner.addRoundedRect(r.adjusted(1, 1, -1, -1), k["r"] - 1, k["r"] - 1)
+            self.spotlight(p, inner, 95, BUTTON_GLOW)
+        edge = QPainterPath()
+        edge.addRoundedRect(line, k["r"], k["r"])
+        p.setPen(QPen(QColor(255, 255, 255, 14), hair))
+        p.drawPath(edge)
         p.restore()
         p.setPen(QColor(*text))
         p.setFont(self.font())
@@ -1152,7 +1095,7 @@ class NavButton(AnimButton):
         path.addRoundedRect(r, 10, 10)
         fade = h * (1 - s)
         if fade > 0.01:
-            p.fillPath(path, QColor(255, 255, 255, int(9 * fade)))
+            p.fillPath(path, QColor(255, 255, 255, int(4 * fade)))
         t = max(s, h * 0.75)
         c = QColor(int(lerp(122, 255, t)), int(lerp(122, 255, t)), int(lerp(122, 255, t)))
         p.setPen(c)
@@ -2961,85 +2904,6 @@ class JobRow(HoverFrame):
                 os.startfile(target)
             else:
                 subprocess.Popen(f'explorer /select,"{target}"')
-
-
-class ColorSwatches(QWidget):
-    """Row of round colour swatches; hover grows a swatch, the selection ring fades between them."""
-    changed = Signal(str)
-    D, GAP, H = 22, 12, 34
-
-    def __init__(self, colors, current):
-        super().__init__()
-        self.colors = [c for _, c in colors]
-        self.names = [n for n, _ in colors]
-        self.current = self.colors.index(current) if current in self.colors else 0
-        n = len(self.colors)
-        self.hv = [0.0] * n
-        self.sv = [1.0 if i == self.current else 0.0 for i in range(n)]
-        self.hover = -1
-        self.setMouseTracking(True)
-        self.setFixedSize(n * self.D + (n - 1) * self.GAP + 8, self.H)
-        self.tick = QTimer(self)
-        self.tick.setInterval(16)
-        self.tick.timeout.connect(self.step)
-
-    def centre(self, i):
-        return QPointF(4 + self.D / 2 + i * (self.D + self.GAP), self.H / 2)
-
-    def step(self):
-        moving = False
-        for i in range(len(self.colors)):
-            for arr, goal in ((self.hv, 1.0 if i == self.hover else 0.0), (self.sv, 1.0 if i == self.current else 0.0)):
-                d = goal - arr[i]
-                if abs(d) > 0.01:
-                    arr[i] += d * 0.28
-                    moving = True
-                else:
-                    arr[i] = goal
-        if not moving:
-            self.tick.stop()
-        self.update()
-
-    def at(self, pos):
-        for i in range(len(self.colors)):
-            c = self.centre(i)
-            if (pos.x() - c.x()) ** 2 + (pos.y() - c.y()) ** 2 <= (self.D / 2 + self.GAP / 2) ** 2:
-                return i
-        return -1
-
-    def mouseMoveEvent(self, e):
-        i = self.at(e.position())
-        if i != self.hover:
-            self.hover = i
-            self.setCursor(Qt.PointingHandCursor if i >= 0 else Qt.ArrowCursor)
-            self.tick.start()
-
-    def leaveEvent(self, e):
-        self.hover = -1
-        self.tick.start()
-
-    def mousePressEvent(self, e):
-        i = self.at(e.position())
-        if e.button() == Qt.LeftButton and i >= 0 and i != self.current:
-            self.current = i
-            self.tick.start()
-            self.changed.emit(self.colors[i])
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        for i, hexcolor in enumerate(self.colors):
-            c = self.centre(i)
-            r = self.D / 2 - 2 + 1.5 * self.hv[i] - 1.5 * self.sv[i]
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(hexcolor))
-            p.drawEllipse(c, r, r)
-            if self.sv[i] > 0.01:
-                ring = QColor(hexcolor)
-                ring.setAlphaF(self.sv[i])
-                p.setPen(QPen(ring, 1.6))
-                p.setBrush(Qt.NoBrush)
-                p.drawEllipse(c, self.D / 2 + 1.5, self.D / 2 + 1.5)
 
 
 class IOSScrollBar(QWidget):
@@ -5419,7 +5283,6 @@ class Sidebar(QFrame):
     def __init__(self):
         super().__init__()
         self.current = None
-        self.accent = QColor(255, 255, 255)
         self.edges = None
         self.goal = None
         self.vel = [0.0, 0.0]
@@ -5431,10 +5294,6 @@ class Sidebar(QFrame):
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.tick)
-
-    def set_accent(self, color):
-        self.accent = QColor(color)
-        self.update()
 
     def _set_edges(self, edges):
         old, self.edges = self.edges, edges
@@ -5521,30 +5380,13 @@ class Sidebar(QFrame):
             rc = 10 + min(5.0, stretch * 0.04)
             body = QPainterPath()
             body.addRoundedRect(r, rc, rc)
-            p.fillPath(body, QColor(18, 18, 18))
+            p.fillPath(body, QColor(22, 22, 22))
             line = QLinearGradient(0, r.top(), 0, r.bottom())
             line.setColorAt(0.0, QColor(255, 255, 255, 16))
             line.setColorAt(1.0, QColor(255, 255, 255, 6))
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QBrush(line), 1))
             p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rc, rc)
-            if SHOW_NAV_INDICATOR:
-                ph = min(16.0 + stretch * 0.35, r.height() - 12)
-                scale = self.devicePixelRatioF()
-                settled = not self.timer.isActive()
-
-                def snap(v):
-                    return round(v * scale) / scale
-                bar_x = snap(r.left() + 8)
-                bar_w = snap(3.0) or 1 / scale
-                bar_y = r.center().y() - ph / 2
-                bar_h = ph
-                if settled:
-                    bar_y, bar_h = snap(bar_y), snap(ph)
-                bar = QRectF(bar_x, bar_y, bar_w, bar_h)
-                pill = QPainterPath()
-                pill.addRoundedRect(bar, bar_w / 2, bar_w / 2)
-                p.fillPath(pill, QColor(self.accent))
 
 
 class Kernel(QWidget):
@@ -7532,12 +7374,6 @@ class Kernel(QWidget):
         self.scale_combo.currentIndexChanged.connect(lambda: self.set_ui_scale())
         scale.right.addWidget(self.scale_combo)
         page.add(scale)
-        accent = Row("Accent color", "Color of the selection pill in the sidebar")
-        self.accent_swatches = ColorSwatches(ACCENTS, self.cfg.accent)
-        self.accent_swatches.changed.connect(self.set_accent)
-        accent.right.addWidget(self.accent_swatches)
-        page.add(accent)
-        self.sidebar.set_accent(self.cfg.accent)
         page.section("Downloads")
         self.dl_row = Row("Download location", self.cfg.download_dir)
         for text, fn in (("Change", self.pick_dir), ("Open", self.open_dir)):
@@ -7856,11 +7692,6 @@ class Kernel(QWidget):
         if apply:
             self.apply_saved_display_settings()
         self.load_display(self.current_display)
-
-    def set_accent(self, color):
-        self.cfg.accent = color
-        self.sidebar.set_accent(color)
-        self.cfg.save()
 
     def set_caption_style(self):
         self.cfg.caption_style = self.caption_combo.currentData()
