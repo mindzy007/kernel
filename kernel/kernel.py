@@ -58,6 +58,7 @@ CACHE_MARGIN = 120
 ACCENTS = (("White", "#ffffff"), ("Blue", "#5b9cff"), ("Violet", "#a78bfa"), ("Pink", "#ff7ab8"),
            ("Green", "#4fd08a"), ("Amber", "#ffb454"), ("Red", "#ff6b6b"))
 BAR_TRACK_COLOR = "#1e1e22"
+SHOW_NAV_INDICATOR = False
 UI_SCALES = ((0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%"))
 UI_SCALE = 1.0
 
@@ -5468,26 +5469,31 @@ class Sidebar(QFrame):
         self.tick()
         self.repaint()
 
+    @staticmethod
+    def spring(pos, vel, goal, omega, dt):
+        d0 = pos - goal
+        b = vel + omega * d0
+        decay = math.exp(-omega * dt)
+        d = (d0 + b * dt) * decay
+        v = (b - omega * (d0 + b * dt)) * decay
+        return goal + d, v
+
     def tick(self):
         now = time.monotonic()
         if self.fresh:
             self.fresh = False
             self.last = now
             return
-        dt = min(now - self.last, 1 / 30)
+        dt = min(now - self.last, 1 / 20)
         self.last = now
-        steps = int(dt / 0.004) + 1
-        h = dt / steps
         pos = list(self.edges)
         lead, trail = self.lead_k, 1 - self.lead_k
         base = float(self.current.height())
-        wl, wt = 48.0, 38.0
-        for _ in range(steps):
-            self.vel[lead] += (-wl * wl * (pos[lead] - self.goal[lead]) - 2 * wl * self.vel[lead]) * h
-            pos[lead] += self.vel[lead] * h
-            follow = pos[lead] - base if trail == 0 else pos[lead] + base
-            self.vel[trail] += (-wt * wt * (pos[trail] - follow) - 2 * wt * self.vel[trail]) * h
-            pos[trail] += self.vel[trail] * h
+        pos[lead], self.vel[lead] = self.spring(pos[lead], self.vel[lead], self.goal[lead], 40.0, dt)
+        follow = pos[lead] - base if trail == 0 else pos[lead] + base
+        target = self.goal[trail]
+        follow = min(follow, target) if trail == 0 else max(follow, target)
+        pos[trail], self.vel[trail] = self.spring(pos[trail], self.vel[trail], follow, 30.0, dt)
         if all(abs(pos[k] - self.goal[k]) < 0.05 and abs(self.vel[k]) < 1.0 for k in (0, 1)):
             pos = list(self.goal)
             self.vel = [0.0, 0.0]
@@ -5515,18 +5521,30 @@ class Sidebar(QFrame):
             rc = 10 + min(5.0, stretch * 0.04)
             body = QPainterPath()
             body.addRoundedRect(r, rc, rc)
-            p.fillPath(body, QColor(BG))
+            p.fillPath(body, QColor(18, 18, 18))
             line = QLinearGradient(0, r.top(), 0, r.bottom())
             line.setColorAt(0.0, QColor(255, 255, 255, 16))
             line.setColorAt(1.0, QColor(255, 255, 255, 6))
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QBrush(line), 1))
             p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rc, rc)
-            ph = min(18.0 + stretch * 0.35, r.height() - 12)
-            bar = QRectF(r.left() + 6, r.center().y() - ph / 2, 3, ph)
-            pill = QPainterPath()
-            pill.addRoundedRect(bar, 1.5, 1.5)
-            p.fillPath(pill, QColor(self.accent))
+            if SHOW_NAV_INDICATOR:
+                ph = min(16.0 + stretch * 0.35, r.height() - 12)
+                scale = self.devicePixelRatioF()
+                settled = not self.timer.isActive()
+
+                def snap(v):
+                    return round(v * scale) / scale
+                bar_x = snap(r.left() + 8)
+                bar_w = snap(3.0) or 1 / scale
+                bar_y = r.center().y() - ph / 2
+                bar_h = ph
+                if settled:
+                    bar_y, bar_h = snap(bar_y), snap(ph)
+                bar = QRectF(bar_x, bar_y, bar_w, bar_h)
+                pill = QPainterPath()
+                pill.addRoundedRect(bar, bar_w / 2, bar_w / 2)
+                p.fillPath(pill, QColor(self.accent))
 
 
 class Kernel(QWidget):
