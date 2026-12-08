@@ -69,6 +69,7 @@ CATALOG = [
     ("Hardware & firmware", "Corsair iCUE 5", "Corsair.iCUE.5", "corsair.com"),
     ("Hardware & firmware", "SteelSeries GG", "SteelSeries.GG", "steelseries.com"),
     ("Hardware & firmware", "Focusrite Control 2", "FocusriteAudioEngineeringLtd.FocusriteControl2", "focusrite.com"),
+    ("Hardware & firmware", "BatteryHub", "krisgfx9.WirelessBattery", "github.com"),
     ("Hardware & firmware", "DirectX", "Microsoft.DirectX", "microsoft.com"),
     ("Hardware & firmware", "MSI Afterburner", "Guru3D.Afterburner", "msi.com"),
     ("Hardware & firmware", "MSI Center", "MSI.MSICenter", "msi.com"),
@@ -316,9 +317,62 @@ def _latest_cleartype_tuner():
     return {}
 
 
+def _wireless_battery_from_api(repo):
+    data, _ = _get(f"https://api.github.com/repos/{repo}/releases?per_page=10")
+    if not data:
+        return {}
+    try:
+        releases = json.loads(data.decode("utf-8", "replace"))
+    except ValueError:
+        return {}
+    if not isinstance(releases, list):
+        return {}
+    best = {}
+    for release in releases:
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        for asset in release.get("assets") or []:
+            if re.fullmatch(r"[\w.]+-Setup-[\w.]+\.exe", asset.get("name", ""), re.I) and asset.get("browser_download_url"):
+                version = re.sub(r"^v", "", release.get("tag_name", ""))
+                if not best or _version_key(version) > _version_key(best["version"]):
+                    best = {"url": asset["browser_download_url"], "version": version, "size": asset.get("size") or 0,
+                            "sha": None, "type": "exe", "home": f"https://github.com/{repo}"}
+    return best
+
+
+def _wireless_battery_from_redirect(repo):
+    try:
+        req = urllib.request.Request(f"https://github.com/{repo}/releases/latest", method="HEAD",
+                                     headers={"User-Agent": "Mozilla/5.0 kernel/1.0"})
+        with _open(req, timeout=20) as r:
+            final = r.geturl()
+    except Exception:
+        return {}
+    m = re.search(r"/releases/tag/([^/?#]+)", final)
+    if not m:
+        return {}
+    tag = unquote(m.group(1))
+    version = re.sub(r"^v", "", tag)
+    page, _ = _get(f"https://github.com/{repo}/releases/expanded_assets/{tag}")
+    link = re.search(r'href="(/[^"]*/releases/download/[^"/]+/[\w.]+-Setup-[\w.]+\.exe)"', page.decode("utf-8", "replace") if page else "")
+    if not link:
+        return {}
+    url = "https://github.com" + link.group(1)
+    size = remote_size(url)
+    if size < 100 * 1024:
+        return {}
+    return {"url": url, "version": version, "size": size, "sha": None, "type": "exe", "home": f"https://github.com/{repo}"}
+
+
+def _latest_wireless_battery():
+    repo = "krisgfx9/Wireless-Device-Battery-Monitor"
+    return _wireless_battery_from_api(repo) or _wireless_battery_from_redirect(repo)
+
+
 LATEST = {"Wagnardsoft.DisplayDriverUninstaller": _latest_ddu, "Nvidia.NvidiaApp": _latest_nvidia_app,
-          "bp2008.BetterClearTypeTuner": _latest_cleartype_tuner}
-NO_WINGET = {"Nvidia.NvidiaApp", "bp2008.BetterClearTypeTuner"}
+          "bp2008.BetterClearTypeTuner": _latest_cleartype_tuner,
+          "krisgfx9.WirelessBattery": _latest_wireless_battery}
+NO_WINGET = {"Nvidia.NvidiaApp", "bp2008.BetterClearTypeTuner", "krisgfx9.WirelessBattery"}
 
 
 def _resolve_latest(pkg_id):

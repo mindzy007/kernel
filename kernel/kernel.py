@@ -12,7 +12,6 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
 
 from PySide6.QtCore import (
     Property, QAbstractAnimation, QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPointF, QVariantAnimation,
@@ -36,7 +35,6 @@ sys.dont_write_bytecode = True
 import apps
 import display_controls
 import specs
-import storage
 from version import VERSION
 UPDATE_REPO = "mindzy007/kernel"
 from jobs import ACTIVE, Job, JobManager
@@ -263,7 +261,6 @@ def draw_link_icon(p, name, rect, color):
     p.restore()
 
 
-CACHE_HOURS = 24
 TB_FROM = 10 * 1024 ** 4
 
 
@@ -272,6 +269,122 @@ def drive_size(n, ref=None):
     the unit, so used and total always share one and compare at a glance."""
     ref = n if ref is None else ref
     return f"{n / 1024 ** 4:.2f} TB" if ref >= TB_FROM else f"{n / 1024 ** 3:.1f} GB"
+
+
+DRIVE_KINDS = {2: "Removable drive", 3: "Local disk", 4: "Network drive", 5: "Optical drive"}
+
+
+class StoragePropertyQuery(ctypes.Structure):
+    _fields_ = [("PropertyId", wintypes.DWORD), ("QueryType", wintypes.DWORD), ("Extra", ctypes.c_ubyte * 1)]
+
+
+def drive_model(root):
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    handle = kernel32.CreateFileW(f"\\\\.\\{root[:2]}", 0, 3, None, 3, 0, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return ""
+    try:
+        query = StoragePropertyQuery(0, 0)
+        buf = ctypes.create_string_buffer(1024)
+        got = wintypes.DWORD()
+        ok = kernel32.DeviceIoControl(wintypes.HANDLE(handle), 0x2D1400, ctypes.byref(query), ctypes.sizeof(query),
+                                      buf, 1024, ctypes.byref(got), None)
+        if not ok:
+            return ""
+        raw = buf.raw
+        vendor_at = int.from_bytes(raw[12:16], "little")
+        product_at = int.from_bytes(raw[16:20], "little")
+
+        def text(at):
+            if not at or at >= len(raw):
+                return ""
+            return raw[at:raw.index(b"\0", at)].decode("ascii", "ignore").strip()
+        vendor, product = text(vendor_at), text(product_at)
+        if vendor.upper() in ("ATA", "NVME", "SCSI", "USB"):
+            vendor = ""
+        return " ".join(f"{vendor} {product}".split())
+    except (ValueError, OSError):
+        return ""
+    finally:
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+
+
+def windows_drives():
+    drives = []
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    for i in range(26):
+        if not mask & (1 << i):
+            continue
+        root = f"{chr(65 + i)}:\\"
+        kind = ctypes.windll.kernel32.GetDriveTypeW(root)
+        if kind not in (2, 3):
+            continue
+        try:
+            total, _used, free = shutil.disk_usage(root)
+        except OSError:
+            continue
+        if not total:
+            continue
+        name = ctypes.create_unicode_buffer(261)
+        ctypes.windll.kernel32.GetVolumeInformationW(root, name, 261, None, None, None, None, 0)
+        drives.append((root, name.value or DRIVE_KINDS[kind], free, total, drive_model(root) or DRIVE_KINDS[kind]))
+    return drives
+
+
+def installed_apps():
+    import winreg
+    path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    views = ((winreg.HKEY_LOCAL_MACHINE, path, winreg.KEY_WOW64_64KEY),
+             (winreg.HKEY_LOCAL_MACHINE, path, winreg.KEY_WOW64_32KEY),
+             (winreg.HKEY_CURRENT_USER, path, 0))
+    found = {}
+    for hive, sub_path, view in views:
+        try:
+            key = winreg.OpenKey(hive, sub_path, 0, winreg.KEY_READ | view)
+        except OSError:
+            continue
+        with key:
+            for i in range(winreg.QueryInfoKey(key)[0]):
+                try:
+                    sub = winreg.OpenKey(key, winreg.EnumKey(key, i))
+                except OSError:
+                    continue
+                with sub:
+                    def value(name):
+                        try:
+                            return winreg.QueryValueEx(sub, name)[0]
+                        except OSError:
+                            return None
+                    name = str(value("DisplayName") or "").strip()
+                    command = str(value("UninstallString") or value("QuietUninstallString") or "").strip()
+                    size = int(value("EstimatedSize") or 0) * 1024
+                    if not name or not command or size <= 0 or value("SystemComponent") == 1 or value("ParentKeyName"):
+                        continue
+                    location = str(value("InstallLocation") or "").strip().strip('"')
+                    if not os.path.isdir(location):
+                        icon = str(value("DisplayIcon") or "").split(",")[0].strip().strip('"')
+                        location = os.path.dirname(icon) if os.path.isdir(os.path.dirname(icon)) else ""
+                    entry = {"name": name, "publisher": str(value("Publisher") or "").strip(), "location": location,
+                             "size": size, "uwp": False, "game": False, "uri": "", "command": command}
+                    keep = apps.norm(name)
+                    if keep not in found or found[keep]["size"] < size:
+                        found[keep] = entry
+    return list(found.values())
+
+
+def apps_by_drive(roots):
+    system = os.environ.get("SystemDrive", "C:").upper()
+    grouped = {root: [] for root in roots}
+    for app in installed_apps():
+        letter = (app["location"][:2] if app["location"] else system).upper()
+        for root in roots:
+            if root[:2].upper() == letter:
+                grouped[root].append(app)
+                break
+    return grouped
 
 
 def total_fraction(total, free):
@@ -5324,10 +5437,6 @@ class Kernel(QWidget):
     specs_ready = Signal(list, str)
     updates_ready = Signal(object)
     drives_ready = Signal(list)
-    models_ready = Signal(dict)
-    storage_ready = Signal(str, dict)
-    scan_finished = Signal()
-    drive_rescanned = Signal(str, dict)
     uninstall_done = Signal(object, str)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
@@ -5714,8 +5823,8 @@ class Kernel(QWidget):
         if index == SPECS:
             self.start_specs_scan()
             self.start_monitor()
-        if index == STORAGE and not self.storage_scanned:
-            self.refresh_drives(False)
+        if index == STORAGE:
+            self.refresh_drives()
         if not hasattr(self, "page_cover"):
             self.page_cover = FadeCover(self.stack, BG)
             self.page_cover.anim.finished.connect(self.finish_anim)
@@ -6254,14 +6363,10 @@ class Kernel(QWidget):
 
     def build_storage(self):
         page = Page("Storage")
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 16, 0)
         page.col.addSpacing(26)
         label = QLabel("Drives")
         label.setObjectName("section")
-        header.addWidget(label)
-        header.addStretch()
-        page.col.addLayout(header)
+        page.col.addWidget(label)
         page.col.addSpacing(8)
         self.drive_box = QVBoxLayout()
         self.drive_box.setSpacing(2)
@@ -6295,67 +6400,18 @@ class Kernel(QWidget):
         self.apps_box = QVBoxLayout()
         self.apps_box.setSpacing(2)
         page.col.addLayout(self.apps_box)
-
         page.col.addStretch()
         self.storage_apps = {}
-        self.storage_scanned = False
         self.apps_expanded = False
         self.apps_anim = self.apps_extra = self.apps_more = None
         self.drive_rows = {}
-        self.drive_results = {}
-        self.drive_models = {}
-        self.models_ready.connect(self.apply_models)
-        self.storage_ready.connect(self.show_usage)
-        self.scan_finished.connect(lambda: self.set_rescan_enabled(True))
-        self.drive_rescanned.connect(self.on_drive_rescanned)
         self.uninstall_done.connect(self.on_uninstall_done)
         self.drives_ready.connect(self.show_drives)
+        self.show_drives(windows_drives())
         return page
 
-    def refresh_drives(self, force=True):
-        self.storage_scanned = True
-        self.scan_force = force
-        self.set_rescan_enabled(False)
-
-        def work():
-            self.drives_ready.emit(storage.drives())
-            self.models_ready.emit(storage.drive_models())
-        threading.Thread(target=work, daemon=True).start()
-
-    def set_rescan_enabled(self, on):
-        for info in self.drive_rows.values():
-            info["rescan"].setEnabled(on)
-
-    def rescan_drive(self, root):
-        """Scan just this drive again (and refresh its usage); the other drives keep their saved results."""
-        if root not in self.drive_rows:
-            return
-        self.set_rescan_enabled(False)
-        self.drive_rows[root]["bar"].set_scanning(True)
-
-        def work():
-            storage.lower_priority()
-            try:
-                res = storage.analyze(root)
-            except Exception:
-                res = {"root": [], "user": [], "categories": [], "apps": [], "failed": True}
-            self.drive_rescanned.emit(root, res)
-        threading.Thread(target=work, daemon=True).start()
-
-    def on_drive_rescanned(self, root, res):
-        info = self.drive_rows.get(root)
-        if info:
-            try:
-                total, _used, free = shutil.disk_usage(root)
-                info.update(total=total, free=free)
-            except OSError:
-                pass
-        self.show_usage(root, res)
-        if info:
-            self.update_drive_row(root)
-        if not res.get("failed"):
-            storage.save_cache(os.path.join(self.cfg.dir, "storage_cache.json"), self.drive_results)
-        self.set_rescan_enabled(True)
+    def refresh_drives(self):
+        self.show_drives(windows_drives())
 
     def manage_drive(self, root):
         """Open Windows' own storage settings. Windows has no link to one drive's page, so the system drive
@@ -6369,116 +6425,6 @@ class Kernel(QWidget):
             os.startfile(f"ms-settings:{page}")
         except OSError:
             pass
-
-    def drive_name(self, root):
-        """The disk's own name as Windows reports it (read at run time), or a plain description if it won't say."""
-        return self.drive_models.get(root) or storage.drive_kind(root)
-
-    def update_drive_row(self, root):
-        """Refresh a drive's row: disk name, used-of-total, percentage used and the bar."""
-        info = self.drive_rows.get(root)
-        if not info:
-            return
-        total, free = info["total"], info["free"]
-        used = max(0, total - free)
-        info["row"].sub.setText(self.drive_name(root))
-        info["usage"].setText(f"{drive_size(used, total)} used of {drive_size(total)}")
-        info["bar"].setToolTip(f"{round(used / total * 100) if total else 0}% used")
-        info["bar"].set_value(total_fraction(total, free))
-
-    def show_drives(self, items):
-        roots = [i[0] for i in items]
-        if roots != list(self.drive_rows):
-            while self.drive_box.count():
-                w = self.drive_box.takeAt(0).widget()
-                if w:
-                    w.deleteLater()
-            self.drive_rows = {}
-            self.storage_apps = {}
-            self.update_drive_filter(items)
-            for root, label, free, total in items:
-                row = Row(f"{label} ({root[:2]})", self.drive_name(root))
-                row.text_col.setSpacing(4)
-                row.sub.setWordWrap(False)
-                row.sub.setTextFormat(Qt.PlainText)
-                row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
-                bar = Bar()
-                bar.setFixedHeight(10)
-                bar.setFixedWidth(320)
-                bar.track_color = BAR_TRACK_COLOR
-                usage = QLabel("")
-                usage.setObjectName("muted")
-                usage.setStyleSheet("font-size: 14px;")
-                usage.setFixedWidth(320)
-                meter = QWidget()
-                meter_lay = QVBoxLayout(meter)
-                meter_lay.setContentsMargins(0, 8, 0, 0)
-                meter_lay.setSpacing(8)
-                meter_lay.addWidget(bar)
-                meter_lay.addWidget(usage)
-                row.text_col.addWidget(meter, 0, Qt.AlignLeft)
-                row.right.setSpacing(12)
-                rescan = Button("Rescan")
-                rescan.setCursor(Qt.PointingHandCursor)
-                rescan.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
-                rescan.setEnabled(False)
-                rescan.clicked.connect(lambda _=False, r=root: self.rescan_drive(r))
-                row.right.addWidget(rescan)
-                manage = Button("Manage")
-                manage.setCursor(Qt.PointingHandCursor)
-                manage.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
-                manage.clicked.connect(lambda _=False, r=root: self.manage_drive(r))
-                row.right.addWidget(manage)
-                self.drive_box.addWidget(row)
-                self.drive_rows[root] = {"row": row, "bar": bar, "usage": usage, "rescan": rescan,
-                                         "total": total, "free": free, "state": ""}
-        cached = None if self.scan_force else storage.load_cache(
-            os.path.join(self.cfg.dir, "storage_cache.json"), roots, max_age=CACHE_HOURS * 3600)
-        for root, label, free, total in items:
-            info = self.drive_rows[root]
-            info.update(total=total, free=free)
-            if not cached:
-                info["state"] = "scanning"
-                info["bar"].set_scanning(True)
-            self.update_drive_row(root)
-        if cached:
-            for root in roots:
-                self.apply_usage(root, cached[root])
-            self.render_apps()
-            self.set_rescan_enabled(True)
-            return
-        self.render_apps()
-        cache_path = os.path.join(self.cfg.dir, "storage_cache.json")
-
-        def work():
-            storage.lower_priority()
-            apps_future = Future()
-
-            def load_apps():
-                storage.lower_priority()
-                try:
-                    apps_future.set_result(storage.app_items())
-                except Exception:
-                    apps_future.set_result([])
-            threading.Thread(target=load_apps, daemon=True).start()
-            results = {}
-
-            def scan(root):
-                if storage.is_removable(root):
-                    res = {"root": [], "user": [], "categories": [], "apps": [], "skipped": True}
-                else:
-                    try:
-                        res = storage.analyze(root, apps_future.result)
-                    except Exception:
-                        res = {"root": [], "user": [], "categories": [], "apps": [], "failed": True}
-                results[root] = res
-                self.storage_ready.emit(root, res)
-            with ThreadPoolExecutor(max(1, min(8, len(roots))), initializer=storage.lower_priority) as pool:
-                list(pool.map(scan, roots))
-            if not any(r.get("failed") for r in results.values()):
-                storage.save_cache(cache_path, results)
-            self.scan_finished.emit()
-        threading.Thread(target=work, daemon=True).start()
 
     def kernel_record(self, app):
         """(pkg id, record) when this installed app is one Kernel installed, else None."""
@@ -6536,24 +6482,6 @@ class Kernel(QWidget):
         btn.setText(text)
         btn.setEnabled(text == "Uninstall")
 
-    def apply_models(self, models):
-        self.drive_models = models
-        for root in self.drive_rows:
-            self.update_drive_row(root)
-
-    def apply_usage(self, root, res):
-        self.drive_results[root] = res
-        info = self.drive_rows.get(root)
-        if info:
-            info["state"] = "skipped" if res.get("skipped") else ("failed" if res.get("failed") else "done")
-            info["bar"].set_scanning(False)
-            self.update_drive_row(root)
-        self.storage_apps[root] = res.get("apps", [])
-
-    def show_usage(self, root, res):
-        self.apply_usage(root, res)
-        self.render_apps()
-
     def app_row(self, app, top):
         kind = "Store app" if app["uwp"] else ("Game" if app["game"] else "App")
         loc = app["location"]
@@ -6597,7 +6525,7 @@ class Kernel(QWidget):
         self.drive_filter.blockSignals(True)
         self.drive_filter.clear()
         self.drive_filter.addItem("All drives", "")
-        for root, label, _free, total in items:
+        for root, label, _free, total, _kind in items:
             self.drive_filter.addItem(f"{label} ({root[:2]}) - {apps.human(total)}", root)
         idx = self.drive_filter.findData(self.apps_drive)
         if idx < 0:
@@ -6624,9 +6552,7 @@ class Kernel(QWidget):
                              if not self.apps_drive or root == self.apps_drive for a in items),
                             key=lambda a: a["size"], reverse=biggest_first)
         if not everything:
-            hint = QLabel("Scanning your drives..." if any(
-                self.drive_rows[r]["bar"].scanning for r in self.drive_rows)
-                else "No large apps or games found.")
+            hint = QLabel("No apps found.")
             hint.setObjectName("muted")
             hint.setContentsMargins(16, 0, 16, 0)
             self.apps_box.addWidget(hint)
@@ -6700,6 +6626,54 @@ class Kernel(QWidget):
         anim.finished.connect(done)
         self.apps_anim = anim
         anim.start()
+
+    def show_drives(self, items):
+        roots = [i[0] for i in items]
+        if roots != list(self.drive_rows):
+            while self.drive_box.count():
+                w = self.drive_box.takeAt(0).widget()
+                if w:
+                    w.deleteLater()
+            self.drive_rows = {}
+            for root, label, free, total, kind in items:
+                row = Row(f"{label} ({root[:2]})", kind)
+                row.text_col.setSpacing(4)
+                row.sub.setWordWrap(False)
+                row.sub.setTextFormat(Qt.PlainText)
+                row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
+                bar = Bar()
+                bar.setFixedHeight(10)
+                bar.setFixedWidth(320)
+                bar.track_color = BAR_TRACK_COLOR
+                usage = QLabel("")
+                usage.setObjectName("muted")
+                usage.setStyleSheet("font-size: 14px;")
+                usage.setFixedWidth(320)
+                meter = QWidget()
+                meter_lay = QVBoxLayout(meter)
+                meter_lay.setContentsMargins(0, 8, 0, 0)
+                meter_lay.setSpacing(8)
+                meter_lay.addWidget(bar)
+                meter_lay.addWidget(usage)
+                row.text_col.addWidget(meter, 0, Qt.AlignLeft)
+                row.right.setSpacing(12)
+                manage = Button("Manage")
+                manage.setCursor(Qt.PointingHandCursor)
+                manage.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
+                manage.clicked.connect(lambda _=False, r=root: self.manage_drive(r))
+                row.right.addWidget(manage)
+                self.drive_box.addWidget(row)
+                self.drive_rows[root] = {"row": row, "bar": bar, "usage": usage}
+        for root, label, free, total, kind in items:
+            info = self.drive_rows[root]
+            info["row"].sub.setText(kind)
+            used = max(0, total - free)
+            info["usage"].setText(f"{drive_size(used, total)} used of {drive_size(total)}")
+            info["bar"].setToolTip(f"{round(used / total * 100)}% used")
+            info["bar"].set_value(total_fraction(total, free))
+        self.storage_apps = apps_by_drive(roots)
+        self.update_drive_filter(items)
+        self.render_apps()
 
     def show_path(self, path, is_dir):
         if is_dir:
