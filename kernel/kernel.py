@@ -6,6 +6,7 @@ import json
 import math
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -330,7 +331,7 @@ def windows_drives():
             continue
         name = ctypes.create_unicode_buffer(261)
         ctypes.windll.kernel32.GetVolumeInformationW(root, name, 261, None, None, None, None, 0)
-        drives.append((root, name.value or DRIVE_KINDS[kind], free, total, drive_model(root) or DRIVE_KINDS[kind]))
+        drives.append((root, name.value or DRIVE_KINDS[kind], free, total, MODEL_CACHE.setdefault(root, drive_model(root)) or DRIVE_KINDS[kind]))
     return drives
 
 
@@ -361,12 +362,14 @@ def installed_apps():
                     name = str(value("DisplayName") or "").strip()
                     command = str(value("UninstallString") or value("QuietUninstallString") or "").strip()
                     size = int(value("EstimatedSize") or 0) * 1024
-                    if not name or not command or size <= 0 or value("SystemComponent") == 1 or value("ParentKeyName"):
+                    if not name or not command or value("SystemComponent") == 1 or value("ParentKeyName"):
                         continue
                     location = str(value("InstallLocation") or "").strip().strip('"')
                     if not os.path.isdir(location):
                         icon = str(value("DisplayIcon") or "").split(",")[0].strip().strip('"')
                         location = os.path.dirname(icon) if os.path.isdir(os.path.dirname(icon)) else ""
+                    if size <= 0 and not measurable(location):
+                        continue
                     entry = {"name": name, "publisher": str(value("Publisher") or "").strip(), "location": location,
                              "size": size, "uwp": False, "game": False, "uri": "", "command": command}
                     keep = apps.norm(name)
@@ -375,10 +378,108 @@ def installed_apps():
     return list(found.values())
 
 
-def apps_by_drive(roots):
+SIZE_CACHE = {}
+MODEL_CACHE = {}
+APP_MIN_SIZE = 256 * 1024 ** 2
+
+
+def measurable(path):
+    if not path or not os.path.isdir(path):
+        return False
+    shared = {os.path.normcase(os.path.normpath(os.environ.get(k) or "")) for k in (
+        "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "windir", "SystemDrive", "USERPROFILE", "LOCALAPPDATA", "APPDATA")}
+    here = os.path.normcase(os.path.normpath(path))
+    return here not in shared and os.path.dirname(here) != here and len(here) > 3
+
+
+def folder_size(path):
+    hit = SIZE_CACHE.get(path)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    total = 0
+    stack = [path]
+    seen = 0
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen % 300 == 0:
+                        time.sleep(0.003)
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    SIZE_CACHE[path] = (time.time(), total)
+    return total
+
+
+def steam_games():
+    import winreg
+    roots = []
+    for hive, key_path, name in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+                                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath")):
+        try:
+            with winreg.OpenKey(hive, key_path) as key:
+                roots.append(os.path.normpath(str(winreg.QueryValueEx(key, name)[0])))
+        except OSError:
+            continue
+    libraries = []
+    for root in roots:
+        libraries.append(root)
+        try:
+            with open(os.path.join(root, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="ignore") as f:
+                for found in re.findall(r'"path"\s+"([^"]+)"', f.read()):
+                    libraries.append(os.path.normpath(found.replace("\\\\", "\\")))
+        except OSError:
+            continue
+    games = []
+    seen = set()
+    for library in dict.fromkeys(libraries):
+        steamapps = os.path.join(library, "steamapps")
+        try:
+            files = [f for f in os.listdir(steamapps) if f.startswith("appmanifest_") and f.endswith(".acf")]
+        except OSError:
+            continue
+        for name in files:
+            try:
+                with open(os.path.join(steamapps, name), encoding="utf-8", errors="ignore") as f:
+                    text = f.read()
+            except OSError:
+                continue
+
+            def field(key):
+                m = re.search(r'"' + key + r'"\s+"([^"]*)"', text)
+                return m.group(1) if m else ""
+            appid, title, folder = field("appid"), field("name"), field("installdir")
+            size = int(field("SizeOnDisk") or 0)
+            if not appid or not title or appid in seen or size <= 0 or title.startswith("Steamworks Common"):
+                continue
+            seen.add(appid)
+            games.append({"name": title, "publisher": "Steam", "location": os.path.join(steamapps, "common", folder),
+                          "size": size, "uwp": False, "game": True, "uri": f"steam://uninstall/{appid}", "command": ""})
+    return games
+
+
+def collect_apps():
+    merged = {apps.norm(a["name"]): a for a in installed_apps()}
+    try:
+        for game in steam_games():
+            merged[apps.norm(game["name"])] = game
+    except Exception:
+        pass
+    return list(merged.values())
+
+
+def group_apps(roots, found):
     system = os.environ.get("SystemDrive", "C:").upper()
     grouped = {root: [] for root in roots}
-    for app in installed_apps():
+    for app in found:
         letter = (app["location"][:2] if app["location"] else system).upper()
         for root in roots:
             if root[:2].upper() == letter:
@@ -5438,6 +5539,7 @@ class Kernel(QWidget):
     updates_ready = Signal(object)
     drives_ready = Signal(list)
     uninstall_done = Signal(object, str)
+    apps_sized = Signal(int, dict, bool)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
     monitor_finished = Signal(int, str)
@@ -6402,10 +6504,17 @@ class Kernel(QWidget):
         page.col.addLayout(self.apps_box)
         page.col.addStretch()
         self.storage_apps = {}
+        self.apps_gen = 0
+        self.apps_flat = None
+        self.apps_done = False
+        self.apps_stamp = 0.0
+        self.apps_signature = None
+        self.apps_rest = None
         self.apps_expanded = False
         self.apps_anim = self.apps_extra = self.apps_more = None
         self.drive_rows = {}
         self.uninstall_done.connect(self.on_uninstall_done)
+        self.apps_sized.connect(self.on_apps_sized)
         self.drives_ready.connect(self.show_drives)
         self.show_drives(windows_drives())
         return page
@@ -6543,6 +6652,7 @@ class Kernel(QWidget):
             self.apps_anim.stop()
             self.apps_anim = None
         self.apps_extra = self.apps_more = None
+        self.apps_rest = None
         while self.apps_box.count():
             item = self.apps_box.takeAt(0)
             if item.widget():
@@ -6550,7 +6660,7 @@ class Kernel(QWidget):
         biggest_first = self.sort_filter.currentData() is not False
         everything = sorted((a for root, items in self.storage_apps.items()
                              if not self.apps_drive or root == self.apps_drive for a in items),
-                            key=lambda a: a["size"], reverse=biggest_first)
+                            key=lambda a: a["size"], reverse=biggest_first)[:60]
         if not everything:
             hint = QLabel("No apps found.")
             hint.setObjectName("muted")
@@ -6568,13 +6678,11 @@ class Kernel(QWidget):
             lay = QVBoxLayout(extra)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.setSpacing(2)
-            for app in everything[8:]:
-                rows.append(self.app_row(app, top))
-                lay.addWidget(rows[-1])
+            self.apps_rest = (everything[8:], top, rows, lay)
             extra.setVisible(self.apps_expanded)
-            self.equalize_chips(rows)
-            QTimer.singleShot(0, lambda: isValid(extra) and [w.ensurePolished() for w in extra.findChildren(QWidget)])
             self.apps_extra = extra
+            if self.apps_expanded:
+                self.fill_rest()
             self.apps_box.addWidget(extra)
             more = Button("Show less" if self.apps_expanded else "Show more")
             more.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
@@ -6596,11 +6704,26 @@ class Kernel(QWidget):
             for c in chips:
                 c.set_wanted_width(width)
 
+    def fill_rest(self):
+        rest = self.apps_rest
+        if not rest:
+            return
+        remaining, top, rows, lay = rest
+        self.apps_rest = None
+        for app in remaining:
+            rows.append(self.app_row(app, top))
+            lay.addWidget(rows[-1])
+        self.equalize_chips(rows)
+        extra = self.apps_extra
+        QTimer.singleShot(0, lambda: isValid(extra) and [w.ensurePolished() for w in extra.findChildren(QWidget)])
+
     def toggle_apps(self):
         extra = self.apps_extra
         if extra is None:
             return
         self.apps_expanded = expanding = not self.apps_expanded
+        if expanding:
+            self.fill_rest()
         self.apps_more.setText("Show less" if expanding else "Show more")
         if self.apps_anim is not None:
             self.apps_anim.stop()
@@ -6629,7 +6752,8 @@ class Kernel(QWidget):
 
     def show_drives(self, items):
         roots = [i[0] for i in items]
-        if roots != list(self.drive_rows):
+        changed = roots != list(self.drive_rows)
+        if changed:
             while self.drive_box.count():
                 w = self.drive_box.takeAt(0).widget()
                 if w:
@@ -6671,8 +6795,40 @@ class Kernel(QWidget):
             info["usage"].setText(f"{drive_size(used, total)} used of {drive_size(total)}")
             info["bar"].setToolTip(f"{round(used / total * 100)}% used")
             info["bar"].set_value(total_fraction(total, free))
-        self.storage_apps = apps_by_drive(roots)
-        self.update_drive_filter(items)
+        if changed:
+            self.update_drive_filter(items)
+        self.apps_gen += 1
+        if self.apps_done and time.time() - self.apps_stamp < 600:
+            self.on_apps_sized(self.apps_gen, group_apps(roots, self.apps_flat), True)
+            return
+        threading.Thread(target=self.load_apps, args=(self.apps_gen, roots), daemon=True).start()
+
+    def load_apps(self, gen, roots):
+        found = collect_apps()
+        known = [a for a in found if a["size"] >= APP_MIN_SIZE]
+        pending = [a for a in found if a["size"] <= 0]
+        self.apps_sized.emit(gen, group_apps(roots, known), not pending)
+        measured = []
+        for app in pending:
+            if gen != self.apps_gen:
+                return
+            size = folder_size(app["location"])
+            if size >= APP_MIN_SIZE:
+                measured.append({**app, "size": size})
+        if pending:
+            self.apps_sized.emit(gen, group_apps(roots, known + measured), True)
+
+    def on_apps_sized(self, gen, grouped, final):
+        if gen != self.apps_gen:
+            return
+        self.apps_done = final
+        self.apps_flat = [a for apps_here in grouped.values() for a in apps_here]
+        self.apps_stamp = time.time()
+        signature = tuple(sorted((a["name"], a["size"]) for a in self.apps_flat))
+        self.storage_apps = grouped
+        if signature == self.apps_signature:
+            return
+        self.apps_signature = signature
         self.render_apps()
 
     def show_path(self, path, is_dir):
