@@ -5458,6 +5458,8 @@ class Sidebar(QFrame):
         self.edges = None
         self.goal = None
         self.vel = [0.0, 0.0]
+        self.mid = [0.0, 0.0]
+        self.mvel = [0.0, 0.0]
         self.omega = (30.0, 30.0)
         self.lead_k = 1
         self.last = 0.0
@@ -5479,10 +5481,12 @@ class Sidebar(QFrame):
     def select(self, btn):
         """Make btn the highlighted item; the highlight springs over if the sidebar is showing."""
         self.current = btn
-        goal = (float(btn.y()), float(btn.y() + btn.height()))
+        scale = self.devicePixelRatioF()
+        goal = (round(btn.y() * scale) / scale, round((btn.y() + btn.height()) * scale) / scale)
         if self.edges is None or not self.isVisible():
             self.edges = self.goal = goal
             self.vel = [0.0, 0.0]
+            self.mid, self.mvel = list(goal), [0.0, 0.0]
             self.timer.stop()
             self.update()
             return
@@ -5492,6 +5496,7 @@ class Sidebar(QFrame):
             self.omega = (31.0, 52.0) if down else (52.0, 31.0)
         self.goal = goal
         if not self.timer.isActive():
+            self.mid, self.mvel = list(self.edges), [0.0, 0.0]
             hz = self.screen().refreshRate() if self.screen() else 60.0
             self.timer.setInterval(max(4, int(1000 / max(hz, 30.0)) - 1))
             self.fresh = False
@@ -5519,11 +5524,21 @@ class Sidebar(QFrame):
         self.last = now
         pos = list(self.edges)
         lead, trail = self.lead_k, 1 - self.lead_k
-        pos[lead], self.vel[lead] = self.spring(pos[lead], self.vel[lead], self.goal[lead], 30.0, dt)
-        pos[trail], self.vel[trail] = self.spring(pos[trail], self.vel[trail], self.goal[trail], 23.0, dt)
-        if all(abs(pos[k] - self.goal[k]) < 0.05 and abs(self.vel[k]) < 1.0 for k in (0, 1)):
+        # Two springs in a chain: an invisible target eases toward the goal, and the highlight eases toward that
+        # target. Motion starts and ends with smoothly changing acceleration instead of a hard kick, and the
+        # leading edge still moves faster than the trailing one so the highlight stretches. Stepped in slices of
+        # about 8 ms so a late frame doesn't change the motion.
+        steps = max(1, math.ceil(dt / 0.008))
+        h = dt / steps
+        for _ in range(steps):
+            for k, w in ((lead, 45.0), (trail, 34.0)):
+                self.mid[k], self.mvel[k] = self.spring(self.mid[k], self.mvel[k], self.goal[k], w, h)
+                pos[k], self.vel[k] = self.spring(pos[k], self.vel[k], self.mid[k], w, h)
+        if all(abs(pos[k] - self.goal[k]) < 0.05 and abs(self.vel[k]) < 1.0
+               and abs(self.mid[k] - self.goal[k]) < 0.05 and abs(self.mvel[k]) < 1.0 for k in (0, 1)):
             pos = list(self.goal)
             self.vel = [0.0, 0.0]
+            self.mid, self.mvel = list(self.goal), [0.0, 0.0]
             self.timer.stop()
         self._set_edges((pos[0], pos[1]))
 
@@ -5533,6 +5548,7 @@ class Sidebar(QFrame):
             self.timer.stop()
             self.vel = [0.0, 0.0]
             self.edges = self.goal = (float(self.current.y()), float(self.current.y() + self.current.height()))
+            self.mid, self.mvel = list(self.goal), [0.0, 0.0]
             self.update()
 
     def paintEvent(self, e):
