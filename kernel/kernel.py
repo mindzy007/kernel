@@ -450,8 +450,45 @@ def folder_size(path):
     return total
 
 
+def publisher_cache_path():
+    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "kernel", "steam_publishers.json")
+
+
+def load_publishers():
+    try:
+        with open(publisher_cache_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_publishers(cache):
+    try:
+        os.makedirs(os.path.dirname(publisher_cache_path()), exist_ok=True)
+        with open(publisher_cache_path(), "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+    except OSError:
+        pass
+
+
+def fetch_steam_publisher(appid):
+    data, _ = apps._get(f"https://store.steampowered.com/api/appdetails?appids={appid}")
+    if not data:
+        return None
+    try:
+        entry = json.loads(data.decode("utf-8", "replace")).get(str(appid)) or {}
+    except ValueError:
+        return None
+    if not entry.get("success"):
+        return ""
+    names = (entry.get("data") or {}).get("publishers") or []
+    return ", ".join(n.strip() for n in names if n and n.strip())
+
+
 def steam_games():
     import winreg
+    cache = load_publishers()
     roots = []
     for hive, key_path, name in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
                                  (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath")):
@@ -492,7 +529,8 @@ def steam_games():
             if not appid or not title or appid in seen or size <= 0 or title.startswith("Steamworks Common"):
                 continue
             seen.add(appid)
-            games.append({"name": title, "publisher": "Steam", "location": os.path.join(steamapps, "common", folder),
+            games.append({"name": title, "publisher": cache.get(appid) or "Steam", "appid": appid,
+                          "location": os.path.join(steamapps, "common", folder),
                           "size": size, "uwp": False, "game": True, "uri": f"steam://uninstall/{appid}", "command": ""})
     return games
 
@@ -6769,8 +6807,29 @@ class Kernel(QWidget):
             size = folder_size(app["location"])
             if size >= APP_MIN_SIZE:
                 measured.append({**app, "size": size})
+        everything = known + measured
         if pending:
-            self.apps_sized.emit(gen, group_apps(roots, known + measured), True)
+            self.apps_sized.emit(gen, group_apps(roots, everything), True)
+        cache = load_publishers()
+        todo = sorted((a for a in everything if a.get("appid") and a["appid"] not in cache),
+                      key=lambda a: a["size"], reverse=True)[:60]
+        changed = False
+        for app in todo:
+            try:
+                name = fetch_steam_publisher(app["appid"])
+            except Exception:
+                name = None
+            if name is None:
+                continue
+            cache[app["appid"]] = name
+            if name:
+                app["publisher"] = name
+                changed = True
+            time.sleep(0.25)
+        if todo:
+            save_publishers(cache)
+        if changed and gen == self.apps_gen:
+            self.apps_sized.emit(gen, group_apps(roots, everything), True)
 
     def on_apps_sized(self, gen, grouped, final):
         if gen != self.apps_gen:
