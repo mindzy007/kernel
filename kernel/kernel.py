@@ -4601,10 +4601,6 @@ class SegmentedFilter(QWidget):
         p.drawPath(thumb_edge)
         for i, (text, _) in enumerate(self.options):
             seg = QRectF(r.left() + inset + i * self.seg_w, r.top(), self.seg_w, r.height())
-            if self._hov[i] > 0.001:
-                cell = QPainterPath()
-                cell.addRoundedRect(QRectF(seg.left(), r.top() + inset, self.seg_w, r.height() - inset * 2), rad, rad)
-                paint_hover(p, cell.subtracted(thumb_path), self._hov[i])
             near = 1.0 - min(1.0, abs(self._pos - i))
             base = 122 + 70 * self._hov[i]
             v = int(base + (255 - base) * near)
