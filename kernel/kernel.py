@@ -87,7 +87,7 @@ QScrollBar::handle:vertical:pressed {{ background: #3b3b3b; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QComboBox {{ background: transparent; border: none; padding: 10px 4px 10px 18px;
-            font-size: 15px; min-width: 120px; }}
+            font-size: 15px; }}
 QComboBox::drop-down {{ border: none; width: 34px; subcontrol-origin: padding; subcontrol-position: center right; }}
 QComboBox::down-arrow {{ image: none; width: 0; height: 0; }}
 QComboBox QAbstractItemView {{ background: transparent; border: none; padding: 10px; outline: none; }}
@@ -1698,6 +1698,9 @@ class SpecRow(HoverFrame):
             w.setAttribute(Qt.WA_TransparentForMouseEvents)
         lay.addWidget(self.name, 0, Qt.AlignVCenter)
         lay.addWidget(self.value, 1, Qt.AlignTop)
+        self.lay = lay
+        self.has_button = button is not None
+        self.align_value(value)
         if button is not None:
             lay.addWidget(button, 0, Qt.AlignVCenter)
         if copyable:
@@ -1705,8 +1708,16 @@ class SpecRow(HoverFrame):
         else:
             self.hint.hide()
 
+    def align_value(self, text):
+        """In a row with a button, a one-line value is centred next to the label and button; a value with extra
+        lines (like an available update and its details) starts at the top."""
+        if self.has_button:
+            one_line = "<br>" not in text and "\n" not in text
+            self.lay.setAlignment(self.value, Qt.AlignVCenter if one_line else Qt.AlignTop)
+
     def set_value(self, text, copy_text=None):
         self.value.setText(text)
+        self.align_value(text)
         self.copy_text = text if copy_text is None else copy_text
 
     def set_attention(self, on):
@@ -1926,6 +1937,11 @@ class UpdateBar(QWidget):
             p.drawRoundedRect(QRectF(0, y, max(self.W * self.value, self.LINE), self.LINE), r, r)
 
 
+# Width of one action button on a settings row, and the gap between buttons. A dropdown is exactly two buttons
+# plus the gap wide, so dropdowns and button pairs line up on both edges.
+ACTION_W, ACTION_GAP = 95, 8
+
+
 class Row(HoverFrame):
     def add_badge(self, badge):
         """Put a badge after the title, on the same line."""
@@ -1969,7 +1985,7 @@ class Row(HoverFrame):
         self.text_col = text
         lay.addWidget(text_box, 1)
         self.right = QHBoxLayout()
-        self.right.setSpacing(8)
+        self.right.setSpacing(ACTION_GAP)
         self.right.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         lay.addLayout(self.right)
 
@@ -4425,6 +4441,18 @@ class PopupBackdrop(QWidget):
         p.drawPath(edge)
 
 
+COMBO_TAIL_ROLE = Qt.UserRole + 1
+
+
+def elide_keep_tail(metrics, text, tail, width):
+    if not tail or not text.endswith(tail) or metrics.horizontalAdvance(text) <= width:
+        return metrics.elidedText(text, Qt.ElideRight, width)
+    room = width - metrics.horizontalAdvance(tail)
+    if room < metrics.horizontalAdvance("..."):
+        return metrics.elidedText(text, Qt.ElideRight, width)
+    return metrics.elidedText(text[:-len(tail)], Qt.ElideRight, room) + tail
+
+
 class ComboItemDelegate(QStyledItemDelegate):
     """Dropdown rows drawn by hand: exact row sizes, and the same soft cursor glow as the buttons,
     faded in and out per row. The current choice gets a flat fill that hovering never changes."""
@@ -4512,8 +4540,8 @@ class ComboItemDelegate(QStyledItemDelegate):
         p.setFont(font)
         p.setPen(QColor(TEXT))
         text_rect = rect.adjusted(14, 0, -14, 0)
-        text = QFontMetrics(font).elidedText(str(index.data(Qt.DisplayRole) or ""), Qt.ElideRight,
-                                             int(text_rect.width()))
+        text = elide_keep_tail(QFontMetrics(font), str(index.data(Qt.DisplayRole) or ""),
+                               index.data(COMBO_TAIL_ROLE), int(text_rect.width()))
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, text)
         p.restore()
 
@@ -4784,6 +4812,7 @@ class ComboSwitcher(QObject):
 
 
 class FluentCombo(QComboBox):
+    WIDTH = 2 * ACTION_W + ACTION_GAP
     FADE_IN_MS, FADE_OUT_MS = 420, 260
     ZOOM_FROM = 0.965
     open_combo = None
@@ -4810,7 +4839,7 @@ class FluentCombo(QComboBox):
             FluentCombo._switcher = ComboSwitcher(QApplication.instance())
             QApplication.instance().installEventFilter(FluentCombo._switcher)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedWidth(190)
+        self.setFixedWidth(self.WIDTH)
         self._hover = 0.0
         self._cursor_pos = QPointF()
         self._closing = False
@@ -5022,7 +5051,8 @@ class FluentCombo(QComboBox):
         p.setFont(tf)
         p.setPen(QColor(TEXT))
         p.setOpacity(self._text_alpha)
-        shown = QFontMetrics(tf).elidedText(self.currentText(), Qt.ElideRight, max(0, self.width() - 18 - 34))
+        shown = elide_keep_tail(QFontMetrics(tf), self.currentText(), self.itemData(self.currentIndex(), COMBO_TAIL_ROLE),
+                                max(0, self.width() - 18 - 34))
         p.drawText(QRectF(18, 0, max(0, self.width() - 18 - 34), self.height()), Qt.AlignVCenter | Qt.AlignLeft, shown)
         p.setOpacity(1.0)
         arrow_alpha = int(122 + (200 - 122) * h)
@@ -5451,6 +5481,7 @@ class Sidebar(QFrame):
     the leading edge stiffer than the trailing one (so it stretches), and a new click mid-flight keeps
     its momentum. The divider fades out at both ends."""
     FADE = SIDE_FADE
+    MAX_STRETCH = 1.7  # tallest the moving highlight may get, in item heights
 
     def __init__(self):
         super().__init__()
@@ -5557,6 +5588,14 @@ class Sidebar(QFrame):
         p.setRenderHint(QPainter.Antialiasing)
         if self.current is not None and self.edges is not None:
             top, bottom = self.edges
+            # On a long jump the trailing edge lags far behind and the highlight stretches into a tall smear.
+            # Cap the stretch so it stays a pill that travels, and let the trailing edge catch up as it settles.
+            most = self.current.height() * self.MAX_STRETCH
+            if bottom - top > most:
+                if self.lead_k:
+                    top = bottom - most
+                else:
+                    bottom = top + most
             scale = self.devicePixelRatioF()
             settled = not self.timer.isActive()
             if settled:
@@ -6678,7 +6717,9 @@ class Kernel(QWidget):
         self.drive_filter.clear()
         self.drive_filter.addItem("All drives", "")
         for root, label, _free, total, _kind in items:
-            self.drive_filter.addItem(f"{label} ({root[:2]}) - {apps.human(total)}", root)
+            tail = f" ({root[:2]}) - {apps.human(total)}"
+            self.drive_filter.addItem(f"{label}{tail}", root)
+            self.drive_filter.setItemData(self.drive_filter.count() - 1, tail, COMBO_TAIL_ROLE)
         idx = self.drive_filter.findData(self.apps_drive)
         if idx < 0:
             idx, self.apps_drive = 0, ""
@@ -7601,12 +7642,14 @@ class Kernel(QWidget):
         self.dl_row = Row("Download location", self.cfg.download_dir)
         for text, fn in (("Change", self.pick_dir), ("Open", self.open_dir)):
             b = Button(text)
+            b.setFixedWidth(ACTION_W)
             b.clicked.connect(fn)
             self.dl_row.right.addWidget(b)
         page.add(self.dl_row)
         page.section("Feedback")
         self.bug_row = Row("Report a bug", BUG_HINT)
         self.bug_send = Button("Report")
+        self.bug_send.setFixedWidth(ACTION_W)
         self.bug_send.clicked.connect(self.send_bug_report)
         self.bug_row.right.addWidget(self.bug_send)
         page.add(self.bug_row)
