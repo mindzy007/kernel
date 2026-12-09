@@ -333,6 +333,41 @@ def windows_drives():
     return drives
 
 
+def usable_dir(path):
+    if not path or not os.path.isdir(path) or not measurable(path):
+        return False
+    here = os.path.normcase(os.path.normpath(path))
+    windir = os.path.normcase(os.path.normpath(os.environ.get("windir") or "C:\\Windows"))
+    return not (here == windir or here.startswith(windir + os.sep))
+
+
+def guess_location(name, publisher, install, icon, command):
+    install = install.strip().strip('"')
+    if usable_dir(install):
+        return install
+    icon_path = icon.split(",")[0].strip().strip('"')
+    if icon_path and usable_dir(os.path.dirname(icon_path)):
+        return os.path.dirname(icon_path)
+    m = re.match(r'\s*"([^"]+\.exe)"', command, re.I) or re.match(r"\s*([A-Za-z]:\\[^\"]*?\.exe)", command, re.I)
+    if m and usable_dir(os.path.dirname(m.group(1))):
+        return os.path.dirname(m.group(1))
+    roots = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramData")]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        roots.append(os.path.join(local, "Programs"))
+    clean = re.sub(r"\s+[\d.]+(\s.*)?$", "", name).strip()
+    words = [w for w in re.split(r"\s+", clean) if w]
+    names = [name, clean, " ".join(words[:2]), words[0] if words else "", publisher.strip()]
+    for root in roots:
+        if not root:
+            continue
+        for candidate in dict.fromkeys(n for n in names if len(n) > 2):
+            folder = os.path.join(root, candidate)
+            if usable_dir(folder):
+                return folder
+    return ""
+
+
 def installed_apps():
     import winreg
     path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -362,10 +397,8 @@ def installed_apps():
                     size = int(value("EstimatedSize") or 0) * 1024
                     if not name or not command or value("SystemComponent") == 1 or value("ParentKeyName"):
                         continue
-                    location = str(value("InstallLocation") or "").strip().strip('"')
-                    if not os.path.isdir(location):
-                        icon = str(value("DisplayIcon") or "").split(",")[0].strip().strip('"')
-                        location = os.path.dirname(icon) if os.path.isdir(os.path.dirname(icon)) else ""
+                    location = guess_location(name, str(value("Publisher") or ""), str(value("InstallLocation") or ""),
+                                              str(value("DisplayIcon") or ""), command)
                     if size <= 0 and not measurable(location):
                         continue
                     entry = {"name": name, "publisher": str(value("Publisher") or "").strip(), "location": location,
@@ -1766,7 +1799,7 @@ class PathChip(QWidget):
         super().changeEvent(e)
 
     def natural_width(self):
-        return self.PAD * 2 + self.fm.horizontalAdvance(self.path)
+        return self.PAD * 2 + self.fm.horizontalAdvance(self.path) + 4
 
     def set_wanted_width(self, w):
         """Ask for this width (the longest path among the chips). It only shrinks, and so cuts a path
@@ -1775,7 +1808,8 @@ class PathChip(QWidget):
         self.updateGeometry()
 
     def sizeHint(self):
-        return QSize(max(self.natural_width(), getattr(self, "_want", 0)), self.H)
+        self._hinted = self.natural_width()
+        return QSize(max(self._hinted, getattr(self, "_want", 0)), self.H)
 
     def minimumSizeHint(self):
         return QSize(min(self.natural_width(), self.PAD * 2 + 80), self.H)
@@ -1796,8 +1830,13 @@ class PathChip(QWidget):
         h = self._hover
         p.setOpacity(1.0 - self._dim)
         fm = self.fm
+        if self.natural_width() != getattr(self, "_hinted", None):
+            QTimer.singleShot(0, self.updateGeometry)
         room = self.width() - self.PAD * 2
-        text = fm.elidedText(self.path, Qt.ElideMiddle, max(room, 0))
+        if fm.horizontalAdvance(self.path) <= room + 2:
+            text = self.path
+        else:
+            text = fm.elidedText(self.path, Qt.ElideMiddle, max(room, 0))
         tw = fm.horizontalAdvance(text)
         box_w = min(self.width(), self.PAD * 2 + tw)
         r = device_snap(self, QRectF(0, 0, box_w, self.height()))
@@ -6676,7 +6715,7 @@ class Kernel(QWidget):
             self.drive_rows = {}
             for root, label, free, total, kind in items:
                 row = Row(f"{label} ({root[:2]})", kind)
-                row.text_col.setSpacing(4)
+                row.text_col.setSpacing(3)
                 row.sub.setWordWrap(False)
                 row.sub.setTextFormat(Qt.PlainText)
                 row.sub.setStyleSheet("color: #b4b4b9; font-size: 13px;")
@@ -6690,8 +6729,8 @@ class Kernel(QWidget):
                 usage.setFixedWidth(320)
                 meter = QWidget()
                 meter_lay = QVBoxLayout(meter)
-                meter_lay.setContentsMargins(0, 8, 0, 0)
-                meter_lay.setSpacing(8)
+                meter_lay.setContentsMargins(0, 4, 0, 0)
+                meter_lay.setSpacing(6)
                 meter_lay.addWidget(bar)
                 meter_lay.addWidget(usage)
                 row.text_col.addWidget(meter, 0, Qt.AlignLeft)
