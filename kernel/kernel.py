@@ -79,7 +79,7 @@ QPlainTextEdit, QTextEdit#logView {{ background: transparent; border: 1px solid 
 QTextEdit#logView {{ padding: 10px; selection-background-color: #4a4a4a; selection-color: #ffffff; }}
 #metric {{ background: #101010; border: 1px solid {BORDER}; border-radius: 12px; }}
 #metricValue {{ font-size: 22px; font-weight: 500; }}
-#attention {{ background: #100e08; border: 1px solid #55421c; border-radius: 14px; }}
+#attention {{ background: #0f0d09; border: 1px solid #3b2f16; border-radius: 14px; }}
 QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: #1f1f1f; border-radius: 3px; min-height: 40px; margin: 0 3px; }}
 QScrollBar::handle:vertical:hover {{ background: #2e2e2e; }}
@@ -1691,8 +1691,11 @@ class SpecRow(HoverFrame):
         lay.addWidget(self.name, 0, Qt.AlignTop)
         lay.addWidget(self.value, 1, Qt.AlignTop)
         if button is not None:
-            lay.addWidget(button, 0, Qt.AlignTop)
-        lay.addWidget(self.hint, 0, Qt.AlignTop)
+            lay.addWidget(button, 0, Qt.AlignVCenter)
+        if copyable:
+            lay.addWidget(self.hint, 0, Qt.AlignTop)
+        else:
+            self.hint.hide()
 
     def set_value(self, text, copy_text=None):
         self.value.setText(text)
@@ -7097,16 +7100,27 @@ class Kernel(QWidget):
             status = "Could not check for updates · open Windows Update to check manually"
         else:
             count, titles, optional = result
+            plain = []
+            rich = []
             if count == 0:
-                status = "Windows is up to date"
+                plain.append("Windows is up to date")
+                rich.append("Windows is up to date")
             else:
                 noun = "update" if count == 1 else "updates"
-                status = f"{count} {noun} available · {titles[0]}" if titles else f"{count} {noun} available"
-                if count > 1:
-                    status += f" and {count - 1} more"
+                plain.append(f"{count} {noun} available")
+                rich.append(f"{count} {noun} available")
+                if titles:
+                    detail = titles[0] + (f" and {count - 1} more" if count > 1 else "")
+                    plain.append(detail)
+                    rich.append(f'<span style="color:#8a8a90; font-size:13px;">{html.escape(detail)}</span>')
             if optional:
                 noun = "optional update" if optional == 1 else "optional updates"
-                status += f"\n{optional} {noun} (e.g. drivers) under Windows Update > Advanced options > Optional updates"
+                detail = f"{optional} {noun} (e.g. drivers) under Windows Update > Advanced options > Optional updates"
+                plain.append(detail)
+                rich.append(f'<span style="color:#8a8a90; font-size:13px;">{html.escape(detail)}</span>')
+            row.set_value("<br>".join(rich), "\n".join(plain))
+            row.set_attention(count > 0)
+            return
         row.set_value(status)
         row.set_attention(result is not None and result[0] > 0)
 
