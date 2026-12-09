@@ -5482,12 +5482,8 @@ class Sidebar(QFrame):
         self.last = now
         pos = list(self.edges)
         lead, trail = self.lead_k, 1 - self.lead_k
-        base = float(self.current.height())
-        pos[lead], self.vel[lead] = self.spring(pos[lead], self.vel[lead], self.goal[lead], 40.0, dt)
-        follow = pos[lead] - base if trail == 0 else pos[lead] + base
-        target = self.goal[trail]
-        follow = min(follow, target) if trail == 0 else max(follow, target)
-        pos[trail], self.vel[trail] = self.spring(pos[trail], self.vel[trail], follow, 30.0, dt)
+        pos[lead], self.vel[lead] = self.spring(pos[lead], self.vel[lead], self.goal[lead], 30.0, dt)
+        pos[trail], self.vel[trail] = self.spring(pos[trail], self.vel[trail], self.goal[trail], 23.0, dt)
         if all(abs(pos[k] - self.goal[k]) < 0.05 and abs(self.vel[k]) < 1.0 for k in (0, 1)):
             pos = list(self.goal)
             self.vel = [0.0, 0.0]
