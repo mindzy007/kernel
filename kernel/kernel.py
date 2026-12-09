@@ -2329,15 +2329,18 @@ class StatusPill(QWidget):
     never skips when a sensor reading arrives late. The dot breathes while readings keep coming, turns amber when
     something is limited, missing or stalled, and is grey while starting. The full message is in the tooltip."""
     H, TITLE, STALE = 30, "Live hardware metrics", 6.0
-    PAD, DOT, GAP = 16, 7, 8
+    PAD, PAD_Y, DOT, GAP = 14, 10, 7, 8  # PAD: left/right padding, PAD_Y: top/bottom padding
 
     def __init__(self, text=""):
         super().__init__()
-        self.setFixedHeight(self.H)
         f = QFont(self.font())
         f.setPixelSize(13)
         f.setStyleStrategy(QFont.NoSubpixelAntialias)
         self.setFont(f)
+        # Height = visible title text + PAD_Y above and below.
+        # Letters that hang below the baseline (g, p, y in status messages) fit inside the bottom PAD_Y.
+        self.H = math.ceil(QFontMetricsF(f).tightBoundingRect(self.TITLE).height()) + 2 * self.PAD_Y
+        self.setFixedHeight(self.H)
         self.state, self.status = "idle", ""
         self.live_since = self.last_reading = None
         self.tick = QTimer(self)
@@ -2369,8 +2372,13 @@ class StatusPill(QWidget):
         so the width only changes when the clock gains a digit, not on every tick."""
         import re
         measured = re.sub(r"\d", "8", self.shown_text())
-        self.text_w = QFontMetricsF(self.font()).horizontalAdvance(measured)
-        width = min(math.ceil(self.text_w) + self.DOT + self.GAP + 2 * self.PAD, 560)
+        fmf = QFontMetricsF(self.font())
+        self.text_w = fmf.horizontalAdvance(measured)
+        # The last glyph's advance includes empty space after its ink; trim it so the right padding is measured
+        # from the visible edge of the text, matching the left padding measured from the dot.
+        last = measured[-1:]
+        bearing = max(0.0, fmf.horizontalAdvance(last) - fmf.tightBoundingRect(last).right()) if last else 0.0
+        width = min(round(self.text_w - bearing) + self.DOT + self.GAP + 2 * self.PAD, 560)
         if width != self.width():
             self.setFixedWidth(width)
         self.update()
@@ -2415,7 +2423,8 @@ class StatusPill(QWidget):
         x = start + self.DOT + self.GAP
         fmf = QFontMetricsF(self.font())
         dpr = self.devicePixelRatioF()
-        baseline = round((self.H / 2 - fmf.tightBoundingRect("H").top() / 2) * dpr) / dpr
+        # Centre the visible ink of the title (tallest letters down to the baseline) so the gap above equals the gap below.
+        baseline = round((self.H / 2 - fmf.tightBoundingRect(self.TITLE).top() / 2) * dpr) / dpr
         tail = re.search(r"[\d:]+$", text) if text == self.shown_text() else None
         if tail is None:
             p.drawText(QPointF(x, baseline), text)
