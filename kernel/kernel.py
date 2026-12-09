@@ -2370,7 +2370,7 @@ class StatusPill(QWidget):
         import re
         measured = re.sub(r"\d", "8", self.shown_text())
         self.text_w = QFontMetricsF(self.font()).horizontalAdvance(measured)
-        width = min(math.ceil(self.text_w) + 2 + self.DOT + self.GAP + 2 * self.PAD, 560)
+        width = min(math.ceil(self.text_w) + self.DOT + self.GAP + 2 * self.PAD, 560)
         if width != self.width():
             self.setFixedWidth(width)
         self.update()
@@ -2385,6 +2385,7 @@ class StatusPill(QWidget):
         return f"{self.TITLE} · {clock}"
 
     def paintEvent(self, _):
+        import re
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = device_snap(self, QRectF(self.rect()))
@@ -2400,7 +2401,7 @@ class StatusPill(QWidget):
         room = self.width() - 2 * self.PAD - self.DOT - self.GAP
         if fm.horizontalAdvance(text) > room + 2:
             text = fm.elidedText(text, Qt.ElideRight, room)
-        start = (self.width() - (self.DOT + self.GAP + min(self.text_w, room))) / 2
+        start = self.PAD
         c = QPointF(start + self.DOT / 2, self.H / 2)
         p.setPen(Qt.NoPen)
         if state == "live":
@@ -2411,7 +2412,23 @@ class StatusPill(QWidget):
         p.setBrush(base)
         p.drawEllipse(c, self.DOT / 2, self.DOT / 2)
         p.setPen(QColor(208, 208, 212))
-        p.drawText(QRectF(start + self.DOT + self.GAP, 0, room + 12, self.H), int(Qt.AlignVCenter | Qt.AlignLeft), text)
+        x = start + self.DOT + self.GAP
+        fmf = QFontMetricsF(self.font())
+        dpr = self.devicePixelRatioF()
+        baseline = round((self.H / 2 - fmf.tightBoundingRect("H").top() / 2) * dpr) / dpr
+        tail = re.search(r"[\d:]+$", text) if text == self.shown_text() else None
+        if tail is None:
+            p.drawText(QPointF(x, baseline), text)
+            return
+        head, clock = text[:tail.start()], tail.group()
+        p.drawText(QPointF(x, baseline), head)
+        x += fmf.horizontalAdvance(head)
+        cell = fmf.horizontalAdvance("8")
+        for ch in clock:
+            w = cell if ch.isdigit() else fmf.horizontalAdvance(ch)
+            glyph = fmf.horizontalAdvance(ch)
+            p.drawText(QPointF(x + (w - glyph) / 2, baseline), ch)
+            x += w
 
 
 class LineDim:
