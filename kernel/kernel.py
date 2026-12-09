@@ -6593,14 +6593,16 @@ class Kernel(QWidget):
         row = Row(app["name"], " · ".join(details))
         row.sub.setWordWrap(True)
         row.sub.setTextFormat(Qt.RichText)
-        row.text_col.setSpacing(3)
+        row.text_col.setSpacing(6)
         if openable:
             link = PathChip(loc)
             link.clicked.connect(lambda path=loc: os.startfile(path))
-            row.text_col.addSpacing(4)
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
             row.chip = link
         row.add_badge(PillLabel(kind, (160, 160, 166), (190, 190, 196)))
+        row.title_row.setContentsMargins(0, 0, 0, 0)
+        row.sub.setContentsMargins(0, 0, 0, 0)
+        row.sub.setIndent(0)
         bar = Bar()
         bar.setFixedHeight(8)
         bar.setFixedWidth(140)
