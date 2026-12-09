@@ -599,15 +599,56 @@ def draw_spotlight(p, path, rect, center, strength, radius, alpha):
 
 
 BUTTON_GLOW, DROPDOWN_GLOW = 17, 14
-HOVER_WASH = 10
-HOVER_IN_MS = 170
-HOVER_OUT_MS = 280
-HOVER_CURVE = QEasingCurve.InOutSine
+HOVER_WASH = 7
+HOVER_IN_MS = 200
+HOVER_OUT_MS = 340
+HOVER_CURVE = QEasingCurve.OutCubic
 
 
-def hover_go(anim, current, end):
+HOVER_MAX_LIT = 3
+HOVER_EVICT_MS = 140
+HOVER_LIT = []
+
+
+def hover_level(anim):
+    try:
+        v = anim.currentValue()
+        return float(v) if v is not None else 0.0
+    except (RuntimeError, TypeError, ValueError):
+        return 0.0
+
+
+def hover_end(anim):
+    try:
+        v = anim.endValue()
+        return float(v) if v is not None else 0.0
+    except (RuntimeError, TypeError, ValueError):
+        return 0.0
+
+
+def hover_go(anim, current, end, ms=None):
     anim.stop()
-    anim.setDuration(HOVER_IN_MS if end > current else HOVER_OUT_MS)
+    if end > current:
+        alive = []
+        for a in HOVER_LIT:
+            try:
+                if a is not anim and (hover_level(a) > 0.003 or a.state() == QAbstractAnimation.Running):
+                    alive.append(a)
+            except RuntimeError:
+                continue
+        alive.append(anim)
+        while len(alive) > HOVER_MAX_LIT:
+            fading = [a for a in alive[:-1] if hover_end(a) <= 0.0]
+            if not fading:
+                break
+            old = fading[0]
+            alive.remove(old)
+            try:
+                hover_go(old, hover_level(old), 0.0, HOVER_EVICT_MS)
+            except RuntimeError:
+                pass
+        HOVER_LIT[:] = alive
+    anim.setDuration(ms if ms is not None else (HOVER_IN_MS if end > current else HOVER_OUT_MS))
     anim.setEasingCurve(HOVER_CURVE)
     anim.setStartValue(current)
     anim.setEndValue(end)
