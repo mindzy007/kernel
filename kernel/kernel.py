@@ -5548,7 +5548,7 @@ class Sidebar(QFrame):
             r = QRectF(self.current.x(), top, self.current.width(), max(1.0, bottom - top))
             body = QPainterPath()
             body.addRoundedRect(r, 10, 10)
-            p.fillPath(body, QColor(24, 24, 24))
+            p.fillPath(body, QColor(20, 20, 20))
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(255, 255, 255, 8), 1))
             p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 9.5, 9.5)
