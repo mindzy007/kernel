@@ -600,9 +600,9 @@ def draw_spotlight(p, path, rect, center, strength, radius, alpha):
 
 BUTTON_GLOW, DROPDOWN_GLOW = 17, 14
 HOVER_WASH = 10
-HOVER_IN_MS = 110
-HOVER_OUT_MS = 170
-HOVER_CURVE = QEasingCurve.OutCubic
+HOVER_IN_MS = 170
+HOVER_OUT_MS = 280
+HOVER_CURVE = QEasingCurve.InOutSine
 
 
 def hover_go(anim, current, end):
@@ -1117,17 +1117,6 @@ class NavButton(AnimButton):
         if checked:
             hover_go(self.a_hover, self._hover, 0.0)
 
-    def hover_shape(self, path):
-        w = self.parentWidget()
-        while w is not None and not isinstance(w, Sidebar):
-            w = w.parentWidget()
-        if w is None or w.edges is None or w.current is None:
-            return path
-        pill = QPainterPath()
-        pill.addRoundedRect(QRectF(w.current.x() - self.x(), w.edges[0] - self.y(), w.current.width(),
-                                   max(1.0, w.edges[1] - w.edges[0])), 10, 10)
-        return path.subtracted(pill)
-
     def get_sel(self):
         return self._sel
 
@@ -1148,16 +1137,7 @@ class NavButton(AnimButton):
     def mouseMoveEvent(self, e):
         QPushButton.mouseMoveEvent(self, e)
 
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        s, h = self._sel, self._hover
-        r = QRectF(self.rect())
-        path = QPainterPath()
-        path.addRoundedRect(r, 10, 10)
-        paint_hover(p, self.hover_shape(path), h)
-        t = max(s, h * 0.75)
-        c = QColor(int(lerp(122, 255, t)), int(lerp(122, 255, t)), int(lerp(122, 255, t)))
+    def draw_content(self, p, c):
         p.setPen(c)
         name = NAV_ICON_NAMES.get(self.glyph)
         if name:
@@ -1171,6 +1151,11 @@ class NavButton(AnimButton):
         p.drawText(QRectF(52, 0, self.width() - 60, self.height()), Qt.AlignVCenter | Qt.AlignLeft,
                    self.text().strip())
 
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        v = int(lerp(122, 255, max(self._sel, self._hover * 0.8)))
+        self.draw_content(p, QColor(v, v, v))
 
 class SmoothScroller(QObject):
     """Eased wheel scrolling for any scroll area. Disabled globally via SmoothScroller.on."""
