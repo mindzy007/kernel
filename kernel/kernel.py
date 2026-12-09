@@ -3058,7 +3058,7 @@ class JobRow(HoverFrame):
         self.setObjectName("row")
         self.job, self.kernel = job, kernel
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setContentsMargins(16, 12, 8, 12)
         lay.setSpacing(14)
         lay.addWidget(kernel.make_icon(job.key or job.name, job.domain, job.name))
         col = QVBoxLayout()
@@ -4573,6 +4573,39 @@ class ZoomEffect(QGraphicsEffect):
         painter.restore()
 
 
+class PanelPopEffect(QGraphicsEffect):
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.zoom = 1.0
+        self.alpha = 1.0
+
+    def opacity(self):
+        return self.alpha
+
+    def set_state(self, alpha):
+        self.alpha = alpha
+        self.zoom = FluentCombo.ZOOM_FROM + (1.0 - FluentCombo.ZOOM_FROM) * alpha
+        self.update()
+
+    def draw(self, painter):
+        offset = QPoint()
+        pm = self.sourcePixmap(Qt.DeviceCoordinates, offset, QGraphicsEffect.NoPad)
+        dpr = painter.device().devicePixelRatioF()
+        g = self.panel.geometry()
+        painter.save()
+        painter.setWorldTransform(QTransform())
+        painter.setOpacity(self.alpha)
+        if self.zoom != 1.0:
+            painter.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
+            anchor = QPointF(g.center().x() * dpr, g.top() * dpr)
+            painter.translate(anchor)
+            painter.scale(self.zoom, self.zoom)
+            painter.translate(-anchor)
+        painter.drawPixmap(offset, pm)
+        painter.restore()
+
+
 class FadeCover(QWidget):
     """Fades a page in without touching its pixels: the window colour covers the page and fades away. (An opacity
     effect on the page would render all its text off-screen and re-render it when removed, which shows as a swap.)"""
@@ -5747,9 +5780,10 @@ class Kernel(QWidget):
         panel = Panel(self.overlay)
         self.overlay.panel = panel
         pl = QVBoxLayout(panel)
-        pl.setContentsMargins(18, 16, 18, 18)
+        pl.setContentsMargins(18, 16, 0, 18)
         pl.setSpacing(10)
         head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 18, 0)
         h = QLabel("Downloads")
         h.setStyleSheet("font-size: 22px; font-weight: 500;")
         head.addWidget(h)
@@ -5760,7 +5794,7 @@ class Kernel(QWidget):
         head.addWidget(clear)
         pl.addLayout(head)
         self.dl_hint = FlatLabel("No downloads yet. Anything you download or install shows up here.", 15)
-        self.dl_hint.setContentsMargins(0, 4, 0, 0)
+        self.dl_hint.setContentsMargins(0, 4, 18, 0)
         pl.addWidget(self.dl_hint)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -5774,7 +5808,7 @@ class Kernel(QWidget):
         inner.setObjectName("dlinner")
         inner.setStyleSheet("#dlinner { background: transparent; }")
         self.dl_list = QVBoxLayout(inner)
-        self.dl_list.setContentsMargins(0, 0, 14, 0)
+        self.dl_list.setContentsMargins(0, 0, 18, 0)
         self.dl_list.setSpacing(2)
         self.dl_list.addStretch()
         scroll.setWidget(inner)
@@ -5923,18 +5957,23 @@ class Kernel(QWidget):
     def run_fade(self, a, b, show):
         if self.fade:
             self.fade.stop()
-        fx = QGraphicsOpacityEffect(self.overlay)
-        fx.setOpacity(a)
+        fx = PanelPopEffect(self.overlay.panel)
+        fx.set_state(a)
         self.overlay.setGraphicsEffect(fx)
         self.overlay.show()
-        anim = QPropertyAnimation(fx, b"opacity", self)
-        anim.setDuration(180)
+        anim = QVariantAnimation(self)
+        anim.setDuration(FluentCombo.FADE_IN_MS if show else FluentCombo.FADE_OUT_MS)
         anim.setStartValue(a)
         anim.setEndValue(b)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.setEasingCurve(bezier_curve(0.16, 1.0, 0.3, 1.0) if show else bezier_curve(0.4, 0.0, 0.2, 1.0))
+        anim.valueChanged.connect(lambda v: self.set_fade_progress(fx, float(v)))
         anim.finished.connect(self.fade_done)
         self.fade, self.fade_show = anim, show
         anim.start()
+
+    def set_fade_progress(self, fx, v):
+        if isValid(fx):
+            fx.set_state(v)
 
     def fade_done(self):
         if not self.fade_show:
