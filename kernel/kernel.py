@@ -8264,8 +8264,8 @@ if __name__ == "__main__":
         sys.exit()
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("kernel.app")
     UI_SCALE = Config().ui_scale
-    if abs(UI_SCALE - 1.0) > 0.001:
-        os.environ["QT_SCALE_FACTOR"] = f"{UI_SCALE:g}"
+    os.environ.pop("QT_SCREEN_SCALE_FACTORS", None)
+    os.environ["QT_SCALE_FACTOR"] = f"{UI_SCALE:g}"
     app = QApplication(sys.argv)
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     app.setWindowIcon(QIcon(os.path.join(base, "icon.ico")))
