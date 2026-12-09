@@ -3051,6 +3051,27 @@ class ElidedLabel(QLabel):
                    self.fontMetrics().elidedText(self.text(), Qt.ElideRight, r.width()))
 
 
+class RowGhosts(QWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.items = []
+        self.alpha = 1.0
+
+    def add(self, rect, pixmap):
+        self.items.append((QRect(rect), pixmap))
+
+    def set_alpha(self, v):
+        self.alpha = v
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setOpacity(self.alpha)
+        for rect, pm in self.items:
+            p.drawPixmap(rect.topLeft(), pm)
+
+
 class JobRow(HoverFrame):
 
     def __init__(self, job, kernel):
@@ -3058,39 +3079,82 @@ class JobRow(HoverFrame):
         self.setObjectName("row")
         self.job, self.kernel = job, kernel
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 12, 8, 12)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(14)
         lay.addWidget(kernel.make_icon(job.key or job.name, job.domain, job.name))
         col = QVBoxLayout()
-        col.setSpacing(5)
+        col.setSpacing(0)
         name = ElidedLabel(job.name)
         name.setStyleSheet("font-size: 15px; font-weight: 500;")
         self.bar = Bar()
+        self.bar_box = QWidget()
+        box = QVBoxLayout(self.bar_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.bar)
+        box.addStretch(1)
+        self.bar_full = self.bar.maximumHeight() + 5
+        self.bar_t = 1.0
+        self.ready = False
+        self.bar_anim = QVariantAnimation(self)
+        self.bar_anim.setDuration(300)
+        self.bar_anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.bar_anim.valueChanged.connect(lambda v: self.set_bar_t(float(v)))
         self.status = ElidedLabel()
         self.status.setObjectName("muted")
+        col.addStretch(1)
         col.addWidget(name)
-        col.addWidget(self.bar)
+        col.addSpacing(5)
+        col.addWidget(self.bar_box)
         col.addWidget(self.status)
+        col.addStretch(1)
         lay.addLayout(col, 1)
         self.btn = Button("", "ghost")
         self.btn.setCursor(Qt.PointingHandCursor)
         self.btn.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
         self.btn.clicked.connect(self.click)
+        policy = self.btn.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.btn.setSizePolicy(policy)
         lay.addWidget(self.btn)
         job.changed.connect(self.refresh)
         self.refresh()
+        settled = self.bar_t
+        self.set_bar_t(1.0)
+        self.setFixedHeight(self.sizeHint().height())
+        self.set_bar_t(settled)
+        self.ready = True
+
+    def set_bar_t(self, v):
+        self.bar_t = v
+        self.bar_box.setFixedHeight(round(self.bar_full * v))
+        self.bar_box.setVisible(v > 0.001)
+
+    def slide_bar(self, target):
+        if not self.ready or not self.isVisible():
+            self.bar_anim.stop()
+            self.set_bar_t(target)
+            return
+        if self.bar_anim.state() == QVariantAnimation.Running and self.bar_anim.endValue() == target:
+            return
+        if self.bar_anim.state() != QVariantAnimation.Running and abs(self.bar_t - target) < 0.001:
+            return
+        self.bar_anim.stop()
+        self.bar_anim.setStartValue(self.bar_t)
+        self.bar_anim.setEndValue(target)
+        self.bar_anim.start()
 
     def refresh(self):
         j = self.job
         kind = j.kind.capitalize()
         if j.active:
-            self.bar.setVisible(True)
+            self.slide_bar(1.0)
             self.bar.set_value(j.progress if j.state == "running" else -1)
             self.status.setText(f"{kind} · {j.message}")
             self.btn.setText("Cancel")
             self.btn.setVisible(True)
             return
-        self.bar.setVisible(False)
+        self.slide_bar(0.0)
         self.bar.set_value(1.0)
         when = time.strftime("%b %d, %I:%M %p", time.localtime(j.finished_at)) if j.finished_at else ""
         self.status.setText(" · ".join(x for x in (kind, j.message, when) if x))
@@ -8029,14 +8093,49 @@ class Kernel(QWidget):
         self.update_pill()
 
     def clear_finished(self):
+        leaving = []
         for row in list(self.job_rows):
             if not row.job.active:
                 self.job_rows.remove(row)
                 if row.job in self.jobs.jobs:
                     self.jobs.jobs.remove(row.job)
-                row.deleteLater()
+                leaving.append(row)
         self.jobs.save()
-        self.dl_hint.setVisible(not self.job_rows)
+        if not leaving:
+            self.dl_hint.setVisible(not self.job_rows)
+            return
+        self.dismiss_rows(leaving)
+
+    def dismiss_rows(self, rows):
+        host = rows[0].parentWidget()
+        ghosts = RowGhosts(host)
+        ghosts.setGeometry(host.rect())
+        for row in rows:
+            ghosts.add(row.geometry(), row.grab())
+            policy = row.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            row.setSizePolicy(policy)
+            row.hide()
+        ghosts.show()
+        ghosts.raise_()
+        self.leaving_rows = getattr(self, "leaving_rows", 0) + 1
+        anim = QVariantAnimation(ghosts)
+        anim.setDuration(320)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.InOutSine)
+        anim.valueChanged.connect(lambda v: ghosts.set_alpha(float(v)))
+
+        def done():
+            for row in rows:
+                row.deleteLater()
+            ghosts.deleteLater()
+            self.leaving_rows = max(0, self.leaving_rows - 1)
+            if self.leaving_rows == 0:
+                self.dl_hint.setVisible(not self.job_rows)
+
+        anim.finished.connect(done)
+        anim.start()
 
 
     def pick_dir(self):
