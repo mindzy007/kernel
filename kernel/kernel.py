@@ -590,18 +590,64 @@ def draw_spotlight(p, path, rect, center, strength, radius, alpha):
     """Hover highlight: a soft white wash over the whole shape (clipped to `path`), faded by `strength` (0..1).
     Buttons, the closed dropdown and the dropdown rows all use this so they share one highlight look.
     `center` and `radius` are unused now (the old cursor-following glow) and kept so callers stay as they are."""
-    a = alpha * strength * 0.7
-    if a < 0.05:
+    if strength <= 0.001:
         return
-    c = QColor(255, 255, 255)
-    c.setAlphaF(min(1.0, a / 255.0))
     p.save()
     p.setClipPath(path)
-    p.fillRect(rect, c)
+    p.fillRect(rect, hover_color(strength))
     p.restore()
 
 
 BUTTON_GLOW, DROPDOWN_GLOW = 17, 14
+HOVER_WASH = 10
+HOVER_IN_MS = 110
+HOVER_OUT_MS = 170
+HOVER_CURVE = QEasingCurve.OutCubic
+
+
+def hover_go(anim, current, end):
+    anim.stop()
+    anim.setDuration(HOVER_IN_MS if end > current else HOVER_OUT_MS)
+    anim.setEasingCurve(HOVER_CURVE)
+    anim.setStartValue(current)
+    anim.setEndValue(end)
+    anim.start()
+
+
+def hover_color(level, scale=1.0):
+    c = QColor(255, 255, 255)
+    c.setAlphaF(max(0.0, min(1.0, HOVER_WASH * scale * level / 255.0)))
+    return c
+
+
+def paint_hover(p, shape, level, scale=1.0):
+    if level <= 0.001:
+        return
+    if isinstance(shape, QPainterPath):
+        p.fillPath(shape, hover_color(level, scale))
+    else:
+        p.fillRect(shape, hover_color(level, scale))
+
+
+class HoverFade(QVariantAnimation):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.level = 0.0
+        self.valueChanged.connect(self.step)
+
+    def step(self, v):
+        self.level = float(v)
+        self.owner.update()
+
+    def to(self, end):
+        hover_go(self, self.level, end)
+
+    def enter(self):
+        self.to(1.0)
+
+    def leave(self):
+        self.to(0.0)
 
 
 class AnimButton(QPushButton):
@@ -657,11 +703,11 @@ class AnimButton(QPushButton):
 
     def enterEvent(self, e):
         self.snap_cursor(e.position())
-        self.go(self.a_hover, 1.0, 130, QEasingCurve.OutCubic)
+        hover_go(self.a_hover, self._hover, 1.0)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        self.go(self.a_hover, 0.0, 220, QEasingCurve.OutCubic)
+        hover_go(self.a_hover, self._hover, 0.0)
         super().leaveEvent(e)
 
     def mouseMoveEvent(self, e):
@@ -815,7 +861,7 @@ class LogView(QTextEdit):
             if level > 0.001:
                 r = self.box_rect(item)
                 if r is not None:
-                    p.setBrush(QColor(255, 255, 255, int(HoverFrame.HOVER_LEVEL * level)))
+                    p.setBrush(QColor(255, 255, 255, int(HOVER_WASH * level)))
                     p.drawRoundedRect(r, 14, 14)
         p.end()
         super().paintEvent(e)
@@ -1060,11 +1106,27 @@ class NavButton(AnimButton):
         self.setCheckable(True)
         self.setFixedHeight(44)
         self.a_sel = QPropertyAnimation(self, b"sel", self)
-        self.toggled.connect(lambda c: self.go(self.a_sel, 1.0 if c else 0.0, 220))
+        self.toggled.connect(self.on_toggled)
         f = QFont(self.font())
         f.setPixelSize(15)
         f.setWeight(QFont.Normal)
         self.setFont(f)
+
+    def on_toggled(self, checked):
+        self.go(self.a_sel, 1.0 if checked else 0.0, 220)
+        if checked:
+            hover_go(self.a_hover, self._hover, 0.0)
+
+    def hover_shape(self, path):
+        w = self.parentWidget()
+        while w is not None and not isinstance(w, Sidebar):
+            w = w.parentWidget()
+        if w is None or w.edges is None or w.current is None:
+            return path
+        pill = QPainterPath()
+        pill.addRoundedRect(QRectF(w.current.x() - self.x(), w.edges[0] - self.y(), w.current.width(),
+                                   max(1.0, w.edges[1] - w.edges[0])), 10, 10)
+        return path.subtracted(pill)
 
     def get_sel(self):
         return self._sel
@@ -1076,11 +1138,11 @@ class NavButton(AnimButton):
     sel = Property(float, get_sel, set_sel)
 
     def enterEvent(self, e):
-        self.go(self.a_hover, 1.0, 140, QEasingCurve.OutCubic)
+        hover_go(self.a_hover, self._hover, 1.0)
         QPushButton.enterEvent(self, e)
 
     def leaveEvent(self, e):
-        self.go(self.a_hover, 0.0, 240, QEasingCurve.OutCubic)
+        hover_go(self.a_hover, self._hover, 0.0)
         QPushButton.leaveEvent(self, e)
 
     def mouseMoveEvent(self, e):
@@ -1093,9 +1155,7 @@ class NavButton(AnimButton):
         r = QRectF(self.rect())
         path = QPainterPath()
         path.addRoundedRect(r, 10, 10)
-        fade = h * (1 - s)
-        if fade > 0.01:
-            p.fillPath(path, QColor(255, 255, 255, int(4 * fade)))
+        paint_hover(p, self.hover_shape(path), h)
         t = max(s, h * 0.75)
         c = QColor(int(lerp(122, 255, t)), int(lerp(122, 255, t)), int(lerp(122, 255, t)))
         p.setPen(c)
@@ -1207,7 +1267,8 @@ class FooterLink(QWidget):
 
     def __init__(self, icon, text, url, tip=""):
         super().__init__()
-        self.icon_name, self.label, self.url, self.hot = icon, text, url, False
+        self.icon_name, self.label, self.url = icon, text, url
+        self.fade = HoverFade(self)
         self.setCursor(Qt.PointingHandCursor)
         if tip:
             self.setToolTip(tip)
@@ -1217,13 +1278,11 @@ class FooterLink(QWidget):
         self.setFixedSize(23 + QFontMetrics(f).horizontalAdvance(text) + 2, 22)
 
     def enterEvent(self, e):
-        self.hot = True
-        self.update()
+        self.fade.enter()
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        self.hot = False
-        self.update()
+        self.fade.leave()
         super().leaveEvent(e)
 
     def mouseReleaseEvent(self, e):
@@ -1234,7 +1293,7 @@ class FooterLink(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        g = 235 if self.hot else 122
+        g = int(122 + 113 * self.fade.level)
         color = QColor(g, g, g)
         draw_link_icon(p, self.icon_name, QRectF(0, 3, 16, 16), color)
         p.setPen(color)
@@ -1441,7 +1500,6 @@ class WINDOWPOS(ctypes.Structure):
 class HoverFrame(QFrame):
     """Row background that fades in on hover. Only one frame is lit at a time, and a watcher clears the
     highlight if the pointer left without the leave event arriving (the downloads panel does that)."""
-    HOVER_LEVEL = 8
     active = None
     watch = None
 
@@ -1473,12 +1531,8 @@ class HoverFrame(QFrame):
 
     hl = Property(float, get_hl, set_hl)
 
-    def fade(self, end, ms):
-        self.a_h.stop()
-        self.a_h.setDuration(ms)
-        self.a_h.setStartValue(self._h)
-        self.a_h.setEndValue(end)
-        self.a_h.start()
+    def fade(self, end, ms=None):
+        hover_go(self.a_h, self._h, end)
 
     def enterEvent(self, e):
         prev = HoverFrame.active
@@ -1505,7 +1559,7 @@ class HoverFrame(QFrame):
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, int(self.HOVER_LEVEL * self._h)))
+            p.setBrush(hover_color(self._h))
             p.drawRoundedRect(self.rect(), 14, 14)
             p.end()
         super().paintEvent(e)
@@ -1668,10 +1722,7 @@ class PathChip(QWidget):
         self.update()
 
     def _fade(self, end):
-        self.anim.stop()
-        self.anim.setStartValue(self._hover)
-        self.anim.setEndValue(end)
-        self.anim.start()
+        hover_go(self.anim, self._hover, end)
 
     def set_dim(self, v):
         self._dim = v
@@ -1724,8 +1775,8 @@ class PathChip(QWidget):
         tw = fm.horizontalAdvance(text)
         box_w = min(self.width(), self.PAD * 2 + tw)
         r = device_snap(self, QRectF(0, 0, box_w, self.height()))
-        p.setBrush(QColor(255, 255, 255, int(self.fill_a + 12 * h)))
-        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + 10 * h)), 1.0 / self.devicePixelRatioF()))
+        p.setBrush(QColor(255, 255, 255, int(self.fill_a + HOVER_WASH * h)))
+        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + HOVER_WASH * h)), 1.0 / self.devicePixelRatioF()))
         p.drawRoundedRect(r, 8, 8)
         if room > 20:
             p.setFont(self.font())
@@ -2628,10 +2679,7 @@ class SourceLink(QWidget):
         self.update()
 
     def _fade(self, end):
-        self.anim.stop()
-        self.anim.setStartValue(self._hover)
-        self.anim.setEndValue(end)
-        self.anim.start()
+        hover_go(self.anim, self._hover, end)
 
     def set_url(self, url):
         self.url = url
@@ -2669,7 +2717,7 @@ class SourceLink(QWidget):
         line = device_snap(self, chip)
         fill = QPainterPath()
         fill.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 8, 8)
-        p.fillPath(fill, QColor(255, 255, 255, int(8 + 12 * h)))
+        p.fillPath(fill, QColor(255, 255, 255, int(8 + HOVER_WASH * h)))
         edge = QPainterPath()
         edge.addRoundedRect(line, 8, 8)
         p.setPen(QPen(QColor(255, 255, 255, int(14 + 14 * h)), hair))
@@ -2848,7 +2896,6 @@ class ElidedLabel(QLabel):
 
 
 class JobRow(HoverFrame):
-    HOVER_LEVEL = 11
 
     def __init__(self, job, kernel):
         super().__init__()
@@ -3239,12 +3286,8 @@ class ClearButton(QAbstractButton):
 
     hover = Property(float, get_hover, set_hover)
 
-    def glide(self, end, ms):
-        self.anim.stop()
-        self.anim.setDuration(ms)
-        self.anim.setStartValue(self._hover)
-        self.anim.setEndValue(end)
-        self.anim.start()
+    def glide(self, end, ms=None):
+        hover_go(self.anim, self._hover, end)
 
     def enterEvent(self, e):
         self.glide(1.0, 160)
@@ -3293,11 +3336,7 @@ class PillLink(QAbstractButton):
     hover = Property(float, get_hover, set_hover)
 
     def glide(self, end):
-        self.anim.stop()
-        self.anim.setDuration(160)
-        self.anim.setStartValue(self._hover)
-        self.anim.setEndValue(end)
-        self.anim.start()
+        hover_go(self.anim, self._hover, end)
 
     def enterEvent(self, e):
         self.glide(1.0)
@@ -3311,7 +3350,7 @@ class PillLink(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, int(16 + 20 * self._hover)))
+        p.setBrush(QColor(255, 255, 255, int(16 + HOVER_WASH * self._hover)))
         p.drawRoundedRect(QRectF(self.rect()), self.H / 2, self.H / 2)
         shade = int(200 + 45 * self._hover)
         p.setPen(QColor(shade, shade, shade))
@@ -4494,11 +4533,7 @@ class SegmentedFilter(QWidget):
         self.update()
 
     def _hover_to(self, i, target):
-        a = self.hover_anims[i]
-        a.stop()
-        a.setStartValue(self._hov[i])
-        a.setEndValue(target)
-        a.start()
+        hover_go(self.hover_anims[i], self._hov[i], target)
 
     def currentData(self):
         return self.options[self.index][1]
@@ -4566,6 +4601,10 @@ class SegmentedFilter(QWidget):
         p.drawPath(thumb_edge)
         for i, (text, _) in enumerate(self.options):
             seg = QRectF(r.left() + inset + i * self.seg_w, r.top(), self.seg_w, r.height())
+            if self._hov[i] > 0.001:
+                cell = QPainterPath()
+                cell.addRoundedRect(QRectF(seg.left(), r.top() + inset, self.seg_w, r.height() - inset * 2), rad, rad)
+                paint_hover(p, cell.subtracted(thumb_path), self._hov[i])
             near = 1.0 - min(1.0, abs(self._pos - i))
             base = 122 + 70 * self._hov[i]
             v = int(base + (255 - base) * near)
@@ -4722,9 +4761,9 @@ class FluentCombo(QComboBox):
             if kind == QEvent.Enter:
                 self.a_cursor.stop()
                 self.set_cursor_position(QPointF(event.position()))
-                self.glide(self.a_hover, 1.0, 280, QEasingCurve.InOutSine)
+                hover_go(self.a_hover, self._hover, 1.0)
             elif kind == QEvent.Leave:
-                self.glide(self.a_hover, 0.0, 360, QEasingCurve.InOutSine)
+                hover_go(self.a_hover, self._hover, 0.0)
             elif kind == QEvent.MouseMove:
                 self.glide(self.a_cursor, QPointF(event.position()), 130, QEasingCurve.OutCubic)
         return super().eventFilter(obj, event)
@@ -4913,10 +4952,7 @@ class CaptionButton(QAbstractButton):
         self.update()
 
     def _go(self, end):
-        self.fade.stop()
-        self.fade.setStartValue(self.hv)
-        self.fade.setEndValue(end)
-        self.fade.start()
+        hover_go(self.fade, self.hv, end)
 
     def _group(self):
         return [self] + (list(getattr(self, "peers", [])) if self.style_name == "mac" else [])
@@ -4964,7 +5000,7 @@ class CaptionButton(QAbstractButton):
             return self.paint_mac()
         p = QPainter(self)
         close = self.kind == "close"
-        fill = QColor(196, 43, 28, int(255 * self.hv)) if close else QColor(255, 255, 255, int(24 * self.hv))
+        fill = QColor(196, 43, 28, int(255 * self.hv)) if close else hover_color(self.hv)
         p.fillRect(self.rect(), fill)
         col = QColor(255, 255, 255) if close and self.hv > 0.5 else QColor(225, 225, 225)
         p.setPen(QPen(col, 1))
@@ -5373,20 +5409,17 @@ class Sidebar(QFrame):
         p.setRenderHint(QPainter.Antialiasing)
         if self.current is not None and self.edges is not None:
             top, bottom = self.edges
-            h = max(1.0, bottom - top)
-            stretch = max(0.0, h - self.current.height())
-            inset = min(3.5, stretch * 0.04)
-            r = QRectF(self.current.x() + inset, top, self.current.width() - 2 * inset, h)
-            rc = 10 + min(5.0, stretch * 0.04)
+            scale = self.devicePixelRatioF()
+            settled = not self.timer.isActive()
+            if settled:
+                top, bottom = round(top * scale) / scale, round(bottom * scale) / scale
+            r = QRectF(self.current.x(), top, self.current.width(), max(1.0, bottom - top))
             body = QPainterPath()
-            body.addRoundedRect(r, rc, rc)
-            p.fillPath(body, QColor(22, 22, 22))
-            line = QLinearGradient(0, r.top(), 0, r.bottom())
-            line.setColorAt(0.0, QColor(255, 255, 255, 16))
-            line.setColorAt(1.0, QColor(255, 255, 255, 6))
+            body.addRoundedRect(r, 10, 10)
+            p.fillPath(body, QColor(24, 24, 24))
             p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QBrush(line), 1))
-            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rc, rc)
+            p.setPen(QPen(QColor(255, 255, 255, 8), 1))
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 9.5, 9.5)
 
 
 class Kernel(QWidget):
