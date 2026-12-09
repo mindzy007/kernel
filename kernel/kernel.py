@@ -79,7 +79,7 @@ QPlainTextEdit, QTextEdit#logView {{ background: transparent; border: 1px solid 
 QTextEdit#logView {{ padding: 10px; selection-background-color: #4a4a4a; selection-color: #ffffff; }}
 #metric {{ background: #101010; border: 1px solid {BORDER}; border-radius: 12px; }}
 #metricValue {{ font-size: 22px; font-weight: 500; }}
-#attention {{ background: #0f0d09; border: 1px solid #3b2f16; border-radius: 14px; }}
+#attention {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: #1f1f1f; border-radius: 3px; min-height: 40px; margin: 0 3px; }}
 QScrollBar::handle:vertical:hover {{ background: #2e2e2e; }}
@@ -1652,7 +1652,15 @@ class HoverFrame(QFrame):
         super().leaveEvent(e)
 
     def paintEvent(self, e):
-        if self._h > 0.001:
+        if self.objectName() == "attention":
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            r = device_snap(self, QRectF(self.rect()))
+            p.setPen(QPen(QColor("#3b2f16"), 1.0 / self.devicePixelRatioF()))
+            p.setBrush(QColor("#0f0d09"))
+            p.drawRoundedRect(r, 14, 14)
+            p.end()
+        elif self._h > 0.001:
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
