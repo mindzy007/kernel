@@ -1693,15 +1693,15 @@ class SpecRow(HoverFrame):
         self.hint = QLabel("")
         self.hint.setObjectName("muted")
         self.hint.setFixedWidth(92)
-        self.hint.setAlignment(Qt.AlignRight | Qt.AlignTop)
+        self.hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         for w in (self.name, self.value, self.hint):
             w.setAttribute(Qt.WA_TransparentForMouseEvents)
-        lay.addWidget(self.name, 0, Qt.AlignTop)
+        lay.addWidget(self.name, 0, Qt.AlignVCenter)
         lay.addWidget(self.value, 1, Qt.AlignTop)
         if button is not None:
             lay.addWidget(button, 0, Qt.AlignVCenter)
         if copyable:
-            lay.addWidget(self.hint, 0, Qt.AlignTop)
+            lay.addWidget(self.hint, 0, Qt.AlignVCenter)
         else:
             self.hint.hide()
 
@@ -7085,7 +7085,15 @@ class Kernel(QWidget):
     def show_specs(self, pairs, windows):
         self.spec_placeholder.hide()
         lines = []
-        for key, value in pairs:
+        merged, i = [], 0
+        while i < len(pairs):
+            key, value = pairs[i]
+            if i + 1 < len(pairs) and pairs[i + 1][0] in ("Cores", f"{key} cores", f"{key} driver"):
+                value = f"{value} · {pairs[i + 1][1]}"
+                i += 1
+            merged.append((key, value))
+            i += 1
+        for key, value in merged:
             row = SpecRow(key, value)
             self.spec_box.addWidget(row)
             lines.append(f"{key}: " + value.replace("\n", "\n    "))
