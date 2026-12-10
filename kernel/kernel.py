@@ -3097,8 +3097,8 @@ class JobRow(HoverFrame):
         self.bar_t = 1.0
         self.ready = False
         self.bar_anim = QVariantAnimation(self)
-        self.bar_anim.setDuration(300)
-        self.bar_anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.bar_anim.setDuration(260)
+        self.bar_anim.setEasingCurve(QEasingCurve.OutCubic)
         self.bar_anim.valueChanged.connect(lambda v: self.set_bar_t(float(v)))
         self.status = ElidedLabel()
         self.status.setObjectName("muted")
@@ -4637,37 +4637,40 @@ class ZoomEffect(QGraphicsEffect):
         painter.restore()
 
 
-class PanelPopEffect(QGraphicsEffect):
-    def __init__(self, panel):
-        super().__init__()
-        self.panel = panel
-        self.zoom = 1.0
-        self.alpha = 1.0
+class PanelGhost(QWidget):
+    OPEN_MS, CLOSE_MS = 340, 200
 
-    def opacity(self):
-        return self.alpha
+    def __init__(self, parent, panel):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.panel = panel
+        self.pixmap = None
+        self.origin = QPoint()
+        self.alpha = 0.0
+        self.live = False
+        self.hide()
+
+    def capture(self):
+        self.pixmap = self.panel.grab()
+        self.origin = self.panel.pos()
 
     def set_state(self, alpha):
         self.alpha = alpha
-        self.zoom = FluentCombo.ZOOM_FROM + (1.0 - FluentCombo.ZOOM_FROM) * alpha
         self.update()
 
-    def draw(self, painter):
-        offset = QPoint()
-        pm = self.sourcePixmap(Qt.DeviceCoordinates, offset, QGraphicsEffect.NoPad)
-        dpr = painter.device().devicePixelRatioF()
-        g = self.panel.geometry()
-        painter.save()
-        painter.setWorldTransform(QTransform())
-        painter.setOpacity(self.alpha)
-        if self.zoom != 1.0:
-            painter.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
-            anchor = QPointF(g.center().x() * dpr, g.top() * dpr)
-            painter.translate(anchor)
-            painter.scale(self.zoom, self.zoom)
-            painter.translate(-anchor)
-        painter.drawPixmap(offset, pm)
-        painter.restore()
+    def paintEvent(self, _):
+        if self.pixmap is None or self.alpha <= 0.0:
+            return
+        zoom = FluentCombo.ZOOM_FROM + (1.0 - FluentCombo.ZOOM_FROM) * self.alpha
+        p = QPainter(self)
+        p.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
+        p.setOpacity(self.alpha)
+        if zoom != 1.0:
+            anchor = QPointF(self.origin.x() + self.pixmap.width() / self.pixmap.devicePixelRatio() / 2.0, self.origin.y())
+            p.translate(anchor)
+            p.scale(zoom, zoom)
+            p.translate(-anchor)
+        p.drawPixmap(self.origin, self.pixmap)
 
 
 class FadeCover(QWidget):
@@ -5843,6 +5846,7 @@ class Kernel(QWidget):
         self.overlay.closed.connect(self.collapse_downloads)
         panel = Panel(self.overlay)
         self.overlay.panel = panel
+        self.ghost = PanelGhost(self.overlay, panel)
         pl = QVBoxLayout(panel)
         pl.setContentsMargins(18, 16, 0, 18)
         pl.setSpacing(10)
@@ -6001,12 +6005,18 @@ class Kernel(QWidget):
             return
         start = 0.0
         if closing:
-            start = self.overlay.graphicsEffect().opacity() if self.overlay.graphicsEffect() else 1.0
+            start = self.ghost.alpha
         else:
+            self.place_overlay()
+            panel = self.overlay.panel
+            region = panel.geometry().adjusted(-48, -48, 48, 48).intersected(self.rect())
             self.pill.hide()
-            shot = self.grab()
+            shot = self.grab(region)
             self.pill.show()
-            self.overlay.panel.bg = blurred(shot)
+            panel.bg = blurred(shot)
+            k = panel.bg.width() / max(region.width(), 1)
+            g = panel.geometry()
+            panel.bg_src = QRectF((g.x() - region.x()) * k, (g.y() - region.y()) * k, g.width() * k, g.height() * k)
         self.place_overlay()
         self.pill.setChecked(True)
         self.run_fade(start, 1.0, show=True)
@@ -6021,28 +6031,33 @@ class Kernel(QWidget):
     def run_fade(self, a, b, show):
         if self.fade:
             self.fade.stop()
-        fx = PanelPopEffect(self.overlay.panel)
-        fx.set_state(a)
-        self.overlay.setGraphicsEffect(fx)
-        self.overlay.show()
+        ghost = self.ghost
+        if not ghost.live:
+            self.overlay.show()
+            self.overlay.panel.show()
+            ghost.capture()
+            self.overlay.panel.hide()
+            ghost.setGeometry(self.overlay.rect())
+            ghost.live = True
+        ghost.set_state(a)
+        ghost.show()
+        ghost.raise_()
         anim = QVariantAnimation(self)
-        anim.setDuration(FluentCombo.FADE_IN_MS if show else FluentCombo.FADE_OUT_MS)
+        anim.setDuration(PanelGhost.OPEN_MS if show else PanelGhost.CLOSE_MS)
         anim.setStartValue(a)
         anim.setEndValue(b)
         anim.setEasingCurve(bezier_curve(0.16, 1.0, 0.3, 1.0) if show else bezier_curve(0.4, 0.0, 0.2, 1.0))
-        anim.valueChanged.connect(lambda v: self.set_fade_progress(fx, float(v)))
+        anim.valueChanged.connect(lambda v: ghost.set_state(float(v)))
         anim.finished.connect(self.fade_done)
         self.fade, self.fade_show = anim, show
         anim.start()
 
-    def set_fade_progress(self, fx, v):
-        if isValid(fx):
-            fx.set_state(v)
-
     def fade_done(self):
+        self.ghost.hide()
+        self.ghost.live = False
+        self.overlay.panel.show()
         if not self.fade_show:
             self.overlay.hide()
-        self.overlay.setGraphicsEffect(None)
         self.fade = None
 
     def update_pill(self):
@@ -8120,10 +8135,10 @@ class Kernel(QWidget):
         ghosts.raise_()
         self.leaving_rows = getattr(self, "leaving_rows", 0) + 1
         anim = QVariantAnimation(ghosts)
-        anim.setDuration(320)
+        anim.setDuration(240)
         anim.setStartValue(1.0)
         anim.setEndValue(0.0)
-        anim.setEasingCurve(QEasingCurve.InOutSine)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
         anim.valueChanged.connect(lambda v: ghosts.set_alpha(float(v)))
 
         def done():

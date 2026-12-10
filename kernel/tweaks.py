@@ -225,28 +225,71 @@ def t_clear_start(log):
     log("All pinned Start shortcuts removed. Open Start to see the empty layout.")
 
 
+def _tree_size(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return total
+
+
+def _format_size(size):
+    gb = size / (1024 ** 3)
+    return "<0.01 GB" if 0 < gb < 0.01 else f"{gb:.2f} GB"
+
+
 def _clean_dir(path, log):
-    count = 0
+    count, freed = 0, 0
     if not os.path.isdir(path):
-        return
+        return 0, 0
     for entry in os.scandir(path):
         try:
             if entry.is_dir(follow_symlinks=False):
+                size = _tree_size(entry.path)
                 shutil.rmtree(entry.path)
             else:
+                size = entry.stat(follow_symlinks=False).st_size
                 os.remove(entry.path)
             count += 1
+            freed += size
         except Exception:
             pass
-    log(f"{path}: removed {count} items")
+    log(f"{path}: removed {count} items ({_format_size(freed)})")
+    return count, freed
+
+
+class _RecycleBinInfo(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("size", ctypes.c_int64), ("items", ctypes.c_int64)]
+
+
+def _recycle_bin_usage():
+    info = _RecycleBinInfo()
+    info.cbSize = ctypes.sizeof(info)
+    try:
+        if ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info)) == 0:
+            return int(info.items), int(info.size)
+    except Exception:
+        pass
+    return 0, 0
 
 
 def t_temp(log):
-    _clean_dir(os.environ.get("TEMP", ""), log)
-    _clean_dir(os.path.expandvars(r"%SystemRoot%\Temp"), log)
-    _clean_dir(os.path.expandvars(r"%SystemRoot%\Prefetch"), log)
+    total_count, total_size = 0, 0
+    for path in (os.environ.get("TEMP", ""), os.path.expandvars(r"%SystemRoot%\Temp"), os.path.expandvars(r"%SystemRoot%\Prefetch")):
+        count, freed = _clean_dir(path, log)
+        total_count += count
+        total_size += freed
+    bin_count, bin_size = _recycle_bin_usage()
     run(["powershell", "-NoProfile", "-Command", "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"])
-    log("Recycle Bin emptied.")
+    after_count, after_size = _recycle_bin_usage()
+    bin_count, bin_size = max(0, bin_count - after_count), max(0, bin_size - after_size)
+    log(f"Recycle Bin emptied: {bin_count} items ({_format_size(bin_size)})")
+    total_count += bin_count
+    total_size += bin_size
+    log(f"System Cleanup finished: {_format_size(total_size)} removed across {total_count} items.")
 
 
 NVIDIA_CACHE_SCRIPT = r"""
