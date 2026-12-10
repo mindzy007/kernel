@@ -1411,8 +1411,12 @@ class Bar(QWidget):
         self._morph = 1.0
         self._scan = 0.0
         self.scanning = False
+        self.fade = 1.0
         self.setFixedHeight(5)
         self.track_color = "#1f1f1f"
+        self.glide = QVariantAnimation(self)
+        self.glide.setEasingCurve(QEasingCurve.OutCubic)
+        self.glide.valueChanged.connect(self.show_glide)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update)
         self.morph_anim = QPropertyAnimation(self, b"morph", self)
@@ -1452,8 +1456,29 @@ class Bar(QWidget):
         return self.value >= 0 and not self.scanning and self._scan <= 0.001
 
     def set_value(self, v):
+        self.glide.stop()
         self.value = v
         self.sync_timer()
+        self.update()
+
+    def show_glide(self, v):
+        self.value = float(v)
+        self.update()
+
+    def glide_to(self, v, ms=240):
+        if v < 0 or self.value < 0 or not self.isVisible():
+            self.set_value(v)
+            return
+        if self.glide.state() == QVariantAnimation.Running and self.glide.endValue() == v:
+            return
+        self.glide.stop()
+        self.glide.setDuration(ms)
+        self.glide.setStartValue(self.value)
+        self.glide.setEndValue(v)
+        self.glide.start()
+
+    def set_fade(self, v):
+        self.fade = v
         self.update()
 
     def current(self):
@@ -1491,10 +1516,11 @@ class Bar(QWidget):
         w, h = self.width(), self.height()
         track = QPainterPath()
         track.addRoundedRect(QRectF(0, 0, w, h), h / 2.0, h / 2.0)
+        p.setOpacity(self.fade)
         p.fillPath(track, QColor(self.track_color))
         p.setClipPath(track)
         p.setPen(Qt.NoPen)
-        p.setOpacity(1.0 - 0.5 * self._scan)
+        p.setOpacity((1.0 - 0.5 * self._scan) * self.fade)
         if self._order:
             x = 0.0
             shown = [(c, w * f) for c, f in self.current().items() if w * f > 0.5]
@@ -1511,7 +1537,7 @@ class Bar(QWidget):
             seg = w * 0.3
             x = (w + seg) * ((time.monotonic() * 0.8) % 1.0) - seg
             p.drawRect(QRectF(x, 0, seg, h))
-        p.setOpacity(1.0)
+        p.setOpacity(self.fade)
         if self._scan > 0.001:
             band = w * 0.35
             x = (w + band) * ((time.monotonic() * 0.7) % 1.0) - band
@@ -3057,19 +3083,25 @@ class RowGhosts(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.items = []
         self.alpha = 1.0
+        self.travel = 0.0
 
-    def add(self, rect, pixmap):
-        self.items.append((QRect(rect), pixmap))
+    def add(self, rect, pixmap, target_y=None):
+        self.items.append((QRect(rect), pixmap, target_y))
 
     def set_alpha(self, v):
         self.alpha = v
         self.update()
 
+    def set_travel(self, v):
+        self.travel = v
+        self.update()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setOpacity(self.alpha)
-        for rect, pm in self.items:
-            p.drawPixmap(rect.topLeft(), pm)
+        for rect, pm, target in self.items:
+            y = rect.y() if target is None else rect.y() + (target - rect.y()) * self.travel
+            p.drawPixmap(QPointF(rect.x(), y), pm)
 
 
 class JobRow(HoverFrame):
@@ -3100,6 +3132,9 @@ class JobRow(HoverFrame):
         self.bar_anim.setDuration(300)
         self.bar_anim.setEasingCurve(QEasingCurve.InOutCubic)
         self.bar_anim.valueChanged.connect(lambda v: self.set_bar_t(float(v)))
+        self.collapse_timer = QTimer(self)
+        self.collapse_timer.setSingleShot(True)
+        self.collapse_timer.timeout.connect(self.collapse_bar)
         self.status = ElidedLabel()
         self.status.setObjectName("muted")
         col.addStretch(1)
@@ -3127,8 +3162,13 @@ class JobRow(HoverFrame):
 
     def set_bar_t(self, v):
         self.bar_t = v
+        self.bar.set_fade(min(1.0, v / 0.6))
         self.bar_box.setFixedHeight(round(self.bar_full * v))
         self.bar_box.setVisible(v > 0.001)
+
+    def collapse_bar(self):
+        if not self.job.active:
+            self.slide_bar(0.0)
 
     def slide_bar(self, target):
         if not self.ready or not self.isVisible():
@@ -3148,14 +3188,23 @@ class JobRow(HoverFrame):
         j = self.job
         kind = j.kind.capitalize()
         if j.active:
+            self.collapse_timer.stop()
             self.slide_bar(1.0)
-            self.bar.set_value(j.progress if j.state == "running" else -1)
+            if j.state == "running":
+                self.bar.glide_to(j.progress)
+            else:
+                self.bar.set_value(-1)
             self.status.setText(f"{kind} · {j.message}")
             self.btn.setText("Cancel")
             self.btn.setVisible(True)
             return
-        self.slide_bar(0.0)
-        self.bar.set_value(1.0)
+        if self.ready and self.bar_t > 0.001:
+            self.bar.glide_to(1.0, 360)
+            if not self.collapse_timer.isActive():
+                self.collapse_timer.start(520)
+        else:
+            self.bar.set_value(1.0)
+            self.slide_bar(0.0)
         when = time.strftime("%b %d, %I:%M %p", time.localtime(j.finished_at)) if j.finished_at else ""
         self.status.setText(" · ".join(x for x in (kind, j.message, when) if x))
         can_show = bool(j.path) and os.path.exists(j.path)
@@ -8108,35 +8157,72 @@ class Kernel(QWidget):
 
     def dismiss_rows(self, rows):
         host = rows[0].parentWidget()
-        ghosts = RowGhosts(host)
-        ghosts.setGeometry(host.rect())
+        fade = RowGhosts(host)
+        fade.setGeometry(host.rect())
+        removed = [(row.y(), row.height()) for row in rows]
         for row in rows:
-            ghosts.add(row.geometry(), row.grab())
+            fade.add(row.geometry(), row.grab())
             policy = row.sizePolicy()
             policy.setRetainSizeWhenHidden(True)
             row.setSizePolicy(policy)
             row.hide()
-        ghosts.show()
-        ghosts.raise_()
+        fade.show()
+        fade.raise_()
         self.leaving_rows = getattr(self, "leaving_rows", 0) + 1
-        anim = QVariantAnimation(ghosts)
-        anim.setDuration(320)
+        anim = QVariantAnimation(fade)
+        anim.setDuration(260)
         anim.setStartValue(1.0)
         anim.setEndValue(0.0)
         anim.setEasingCurve(QEasingCurve.InOutSine)
-        anim.valueChanged.connect(lambda v: ghosts.set_alpha(float(v)))
+        anim.valueChanged.connect(lambda v: fade.set_alpha(float(v)))
+        anim.finished.connect(lambda: self.slide_rows_up(host, rows, removed, fade))
+        anim.start()
 
-        def done():
-            for row in rows:
-                row.deleteLater()
-            ghosts.deleteLater()
+    def slide_rows_up(self, host, rows, removed, fade):
+        fade.deleteLater()
+        spacing = self.dl_list.spacing()
+        movers = []
+        for row in self.job_rows:
+            if not isValid(row) or row.isHidden():
+                continue
+            shift = sum(h + spacing for y, h in removed if y < row.y())
+            if shift > 0:
+                movers.append((row, row.y() - shift))
+        slide = RowGhosts(host)
+        slide.setGeometry(host.rect())
+        for row, target in movers:
+            slide.add(row.geometry(), row.grab(), target)
+            policy = row.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            row.setSizePolicy(policy)
+            row.hide()
+        for row in rows:
+            self.dl_list.removeWidget(row)
+            row.deleteLater()
+        self.dl_list.activate()
+
+        def finish():
+            for row, _ in movers:
+                if isValid(row):
+                    row.show()
+            slide.deleteLater()
             self.leaving_rows = max(0, self.leaving_rows - 1)
             if self.leaving_rows == 0:
                 self.dl_hint.setVisible(not self.job_rows)
 
-        anim.finished.connect(done)
+        if not movers:
+            finish()
+            return
+        slide.show()
+        slide.raise_()
+        anim = QVariantAnimation(slide)
+        anim.setDuration(320)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda v: slide.set_travel(float(v)))
+        anim.finished.connect(finish)
         anim.start()
-
 
     def pick_dir(self):
         d = QFileDialog.getExistingDirectory(self, "Download location", self.cfg.download_dir)
