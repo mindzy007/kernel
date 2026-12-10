@@ -20,6 +20,7 @@ def set_reg(root, path, name, value):
         winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, value)
 
 
+HEADER_MARK = "› "
 CURRENT = {"log": None, "label": ""}
 
 
@@ -742,7 +743,7 @@ def t_system_repair(log):
         for line in lines[-3:] or ([f"Exit code {code}."] if state == "FAILED" else []):
             log(f"    {line}")
         results.append((label, state))
-    log("== Results")
+    log(f"{HEADER_MARK}Results")
     for label, state in results:
         log(f"  {label}: {state}")
     if restart_needed:
