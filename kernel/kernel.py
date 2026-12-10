@@ -3138,8 +3138,10 @@ class JobRow(HoverFrame):
         self.bar_t = 1.0
         self.ready = False
         self.bar_anim = QVariantAnimation(self)
-        self.bar_anim.setDuration(300)
-        self.bar_anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.bar_anim.setDuration(380)
+        self.bar_anim.setEasingCurve(bezier_curve(0.4, 0.0, 0.1, 1.0))
+        self.pending = None
+        self.settle_anim = None
         self.bar_anim.valueChanged.connect(lambda v: self.set_bar_t(float(v)))
         self.collapse_timer = QTimer(self)
         self.collapse_timer.setSingleShot(True)
@@ -3171,13 +3173,68 @@ class JobRow(HoverFrame):
 
     def set_bar_t(self, v):
         self.bar_t = v
-        self.bar.set_fade(min(1.0, v / 0.6))
+        self.bar.set_fade(v)
         self.bar_box.setFixedHeight(round(self.bar_full * v))
         self.bar_box.setVisible(v > 0.001)
 
     def collapse_bar(self):
         if not self.job.active:
             self.slide_bar(0.0)
+            self.settle()
+
+    def apply_final(self, text, can_show):
+        self.status.setText(text)
+        self.btn.setText("Show")
+        self.btn.setVisible(can_show)
+
+    def clear_settle(self):
+        if self.settle_anim is not None:
+            self.settle_anim.stop()
+            self.settle_anim = None
+        self.status.setGraphicsEffect(None)
+        self.btn.setGraphicsEffect(None)
+
+    def settle(self):
+        if self.pending is None:
+            return
+        self.clear_settle()
+        status_fx = QGraphicsOpacityEffect(self.status)
+        button_fx = QGraphicsOpacityEffect(self.btn)
+        self.status.setGraphicsEffect(status_fx)
+        self.btn.setGraphicsEffect(button_fx)
+        anim = QVariantAnimation(self)
+        anim.setDuration(380)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.InOutSine)
+        applied = []
+
+        def swap():
+            if not applied and self.pending is not None:
+                applied.append(True)
+                self.apply_final(*self.pending)
+                self.pending = None
+
+        def step(t):
+            t = float(t)
+            if t >= 0.5:
+                swap()
+            level = abs(2.0 * t - 1.0)
+            if isValid(status_fx):
+                status_fx.setOpacity(level)
+            if isValid(button_fx):
+                button_fx.setOpacity(level)
+
+        def done():
+            swap()
+            self.settle_anim = None
+            self.status.setGraphicsEffect(None)
+            self.btn.setGraphicsEffect(None)
+
+        anim.valueChanged.connect(step)
+        anim.finished.connect(done)
+        self.settle_anim = anim
+        anim.start()
 
     def slide_bar(self, target):
         if not self.ready or not self.isVisible():
@@ -3198,6 +3255,8 @@ class JobRow(HoverFrame):
         kind = j.kind.capitalize()
         if j.active:
             self.collapse_timer.stop()
+            self.pending = None
+            self.clear_settle()
             self.slide_bar(1.0)
             if j.state == "running":
                 self.bar.glide_to(j.progress)
@@ -3207,18 +3266,19 @@ class JobRow(HoverFrame):
             self.btn.setText("Cancel")
             self.btn.setVisible(True)
             return
+        when = time.strftime("%b %d, %I:%M %p", time.localtime(j.finished_at)) if j.finished_at else ""
+        text = " · ".join(x for x in (kind, j.message, when) if x)
+        can_show = bool(j.path) and os.path.exists(j.path)
         if self.ready and self.bar_t > 0.001:
             self.bar.glide_to(1.0, 360)
+            self.pending = (text, can_show)
             if not self.collapse_timer.isActive():
-                self.collapse_timer.start(520)
+                self.collapse_timer.start(460)
         else:
             self.bar.set_value(1.0)
             self.slide_bar(0.0)
-        when = time.strftime("%b %d, %I:%M %p", time.localtime(j.finished_at)) if j.finished_at else ""
-        self.status.setText(" · ".join(x for x in (kind, j.message, when) if x))
-        can_show = bool(j.path) and os.path.exists(j.path)
-        self.btn.setText("Show")
-        self.btn.setVisible(can_show)
+            self.pending = None
+            self.apply_final(text, can_show)
 
     def click(self):
         if self.job.active:
