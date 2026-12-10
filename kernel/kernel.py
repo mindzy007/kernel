@@ -3087,6 +3087,14 @@ class RowGhosts(QWidget):
 
     def add(self, rect, pixmap, target_y=None):
         self.items.append((QRect(rect), pixmap, target_y))
+        top = rect.y() if target_y is None else min(rect.y(), target_y)
+        bottom = rect.bottom() if target_y is None else max(rect.bottom(), target_y + rect.height())
+        area = QRect(rect.x(), top, rect.width(), bottom - top + 1)
+        self.bounds = area if getattr(self, "bounds", None) is None else self.bounds.united(area)
+
+    def fit(self):
+        if getattr(self, "bounds", None) is not None:
+            self.setGeometry(self.bounds)
 
     def set_alpha(self, v):
         self.alpha = v
@@ -3099,9 +3107,10 @@ class RowGhosts(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setOpacity(self.alpha)
+        origin = self.pos()
         for rect, pm, target in self.items:
-            y = rect.y() if target is None else rect.y() + (target - rect.y()) * self.travel
-            p.drawPixmap(QPointF(rect.x(), y), pm)
+            y = rect.y() if target is None else rect.y() + round((target - rect.y()) * self.travel)
+            p.drawPixmap(rect.x() - origin.x(), y - origin.y(), pm)
 
 
 class JobRow(HoverFrame):
@@ -3488,11 +3497,47 @@ class Panel(QFrame):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.bg = None
-        self.bg_src = None
+        self._bg = None
+        self._bg_src = None
+        self._cache = None
+
+    @property
+    def bg(self):
+        return self._bg
+
+    @bg.setter
+    def bg(self, value):
+        self._bg = value
+        self._cache = None
+        self.update()
+
+    @property
+    def bg_src(self):
+        return self._bg_src
+
+    @bg_src.setter
+    def bg_src(self, value):
+        self._bg_src = value
+        self._cache = None
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._cache = None
 
     def paintEvent(self, _):
+        dpr = self.devicePixelRatioF()
+        size = QSize(round(self.width() * dpr), round(self.height() * dpr))
+        if self._cache is None or self._cache.size() != size:
+            cache = QPixmap(size)
+            cache.setDevicePixelRatio(dpr)
+            cache.fill(Qt.transparent)
+            self.paint_surface(cache)
+            self._cache = cache
         p = QPainter(self)
+        p.drawPixmap(0, 0, self._cache)
+
+    def paint_surface(self, target):
+        p = QPainter(target)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
@@ -3518,6 +3563,7 @@ class Panel(QFrame):
             p.fillPath(path, QColor(255, 255, 255, self.WASH))
         p.setPen(QPen(QColor(255, 255, 255, 18), 1))
         p.drawPath(path)
+        p.end()
 
 
 class ApplicationsHost(QWidget):
@@ -8157,11 +8203,20 @@ class Kernel(QWidget):
 
     def dismiss_rows(self, rows):
         host = rows[0].parentWidget()
-        fade = RowGhosts(host)
-        fade.setGeometry(host.rect())
+        spacing = self.dl_list.spacing()
         removed = [(row.y(), row.height()) for row in rows]
+        movers = []
+        for row in self.job_rows:
+            if not isValid(row) or row.isHidden():
+                continue
+            shift = sum(h + spacing for y, h in removed if y < row.y())
+            if shift > 0:
+                movers.append((row, row.geometry(), row.y() - shift, row.grab()))
+        fade = RowGhosts(host)
         for row in rows:
             fade.add(row.geometry(), row.grab())
+        fade.fit()
+        for row in rows:
             policy = row.sizePolicy()
             policy.setRetainSizeWhenHidden(True)
             row.setSizePolicy(policy)
@@ -8173,25 +8228,19 @@ class Kernel(QWidget):
         anim.setDuration(260)
         anim.setStartValue(1.0)
         anim.setEndValue(0.0)
-        anim.setEasingCurve(QEasingCurve.InOutSine)
+        anim.setEasingCurve(bezier_curve(0.4, 0.0, 0.2, 1.0))
         anim.valueChanged.connect(lambda v: fade.set_alpha(float(v)))
-        anim.finished.connect(lambda: self.slide_rows_up(host, rows, removed, fade))
+        anim.finished.connect(lambda: self.slide_rows_up(host, rows, movers, fade))
         anim.start()
 
-    def slide_rows_up(self, host, rows, removed, fade):
+    def slide_rows_up(self, host, rows, movers, fade):
         fade.deleteLater()
-        spacing = self.dl_list.spacing()
-        movers = []
-        for row in self.job_rows:
-            if not isValid(row) or row.isHidden():
-                continue
-            shift = sum(h + spacing for y, h in removed if y < row.y())
-            if shift > 0:
-                movers.append((row, row.y() - shift))
+        movers = [m for m in movers if isValid(m[0]) and not m[0].isHidden()]
         slide = RowGhosts(host)
-        slide.setGeometry(host.rect())
-        for row, target in movers:
-            slide.add(row.geometry(), row.grab(), target)
+        for row, rect, target, pixmap in movers:
+            slide.add(rect, pixmap, target)
+        slide.fit()
+        for row, rect, target, pixmap in movers:
             policy = row.sizePolicy()
             policy.setRetainSizeWhenHidden(True)
             row.setSizePolicy(policy)
@@ -8202,7 +8251,7 @@ class Kernel(QWidget):
         self.dl_list.activate()
 
         def finish():
-            for row, _ in movers:
+            for row, _, _, _ in movers:
                 if isValid(row):
                     row.show()
             slide.deleteLater()
@@ -8216,10 +8265,10 @@ class Kernel(QWidget):
         slide.show()
         slide.raise_()
         anim = QVariantAnimation(slide)
-        anim.setDuration(320)
+        anim.setDuration(380)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.setEasingCurve(bezier_curve(0.4, 0.0, 0.1, 1.0))
         anim.valueChanged.connect(lambda v: slide.set_travel(float(v)))
         anim.finished.connect(finish)
         anim.start()
