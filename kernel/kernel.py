@@ -2511,6 +2511,30 @@ def bezier_curve(x1, y1, x2, y2):
     return c
 
 
+def run_timed(owner, ms, curve, step, done):
+    timer = QTimer(owner)
+    timer.setTimerType(Qt.PreciseTimer)
+    screen = owner.screen()
+    hz = screen.refreshRate() if screen else 60.0
+    timer.setInterval(max(4, int(1000 / max(hz, 30.0)) - 1))
+    clock = {"t0": None, "over": False}
+
+    def tick():
+        now = time.perf_counter()
+        if clock["t0"] is None:
+            clock["t0"] = now
+        p = min((now - clock["t0"]) * 1000.0 / ms, 1.0)
+        step(curve.valueForProgress(p))
+        if p >= 1.0 and not clock["over"]:
+            clock["over"] = True
+            timer.stop()
+            done()
+
+    timer.timeout.connect(tick)
+    timer.start()
+    return timer
+
+
 METRIC_TIPS = {
     "gpu_temperature": "Overall temperature of the GPU chip (the core average).",
     "gpu_hotspot": "The single hottest point found on the GPU chip. Usually 10-20 °C above the core temperature.",
@@ -3108,9 +3132,11 @@ class RowGhosts(QWidget):
         p = QPainter(self)
         p.setOpacity(self.alpha)
         origin = self.pos()
+        dpr = self.devicePixelRatioF()
         for rect, pm, target in self.items:
-            y = rect.y() if target is None else rect.y() + round((target - rect.y()) * self.travel)
-            p.drawPixmap(rect.x() - origin.x(), y - origin.y(), pm)
+            y = rect.y() if target is None else rect.y() + (target - rect.y()) * self.travel
+            y = round(y * dpr) / dpr
+            p.drawPixmap(QPointF(rect.x() - origin.x(), y - origin.y()), pm)
 
 
 class JobRow(HoverFrame):
@@ -8284,14 +8310,8 @@ class Kernel(QWidget):
         fade.show()
         fade.raise_()
         self.leaving_rows = getattr(self, "leaving_rows", 0) + 1
-        anim = QVariantAnimation(fade)
-        anim.setDuration(260)
-        anim.setStartValue(1.0)
-        anim.setEndValue(0.0)
-        anim.setEasingCurve(bezier_curve(0.4, 0.0, 0.2, 1.0))
-        anim.valueChanged.connect(lambda v: fade.set_alpha(float(v)))
-        anim.finished.connect(lambda: self.slide_rows_up(host, rows, movers, fade))
-        anim.start()
+        run_timed(fade, 260, bezier_curve(0.4, 0.0, 0.2, 1.0), lambda v: fade.set_alpha(1.0 - v),
+                  lambda: self.slide_rows_up(host, rows, movers, fade))
 
     def slide_rows_up(self, host, rows, movers, fade):
         fade.deleteLater()
@@ -8324,14 +8344,7 @@ class Kernel(QWidget):
             return
         slide.show()
         slide.raise_()
-        anim = QVariantAnimation(slide)
-        anim.setDuration(380)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(bezier_curve(0.4, 0.0, 0.1, 1.0))
-        anim.valueChanged.connect(lambda v: slide.set_travel(float(v)))
-        anim.finished.connect(finish)
-        anim.start()
+        run_timed(slide, 380, bezier_curve(0.4, 0.0, 0.1, 1.0), slide.set_travel, finish)
 
     def pick_dir(self):
         d = QFileDialog.getExistingDirectory(self, "Download location", self.cfg.download_dir)

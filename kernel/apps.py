@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import urllib.request
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 NOWIN = 0x08000000
 
@@ -105,6 +105,7 @@ CATALOG = [
     ("Developer", "Node.js LTS", "OpenJS.NodeJS.LTS", "nodejs.org"),
     ("Developer", "GitHub Desktop", "GitHub.GitHubDesktop", "desktop.github.com"),
     ("Developer", "WinSCP", "WinSCP.WinSCP", "winscp.net"),
+    ("Utilities", "Dual Monitor Tools", "DualMonitorTools.DualMonitorTools", "dualmonitortool.sourceforge.net"),
     ("Utilities", "Figma", "Figma.Figma", "figma.com"),
 ]
 
@@ -369,10 +370,69 @@ def _latest_wireless_battery():
     return _wireless_battery_from_api(repo) or _wireless_battery_from_redirect(repo)
 
 
+def _latest_dual_monitor_tools():
+    project = "dualmonitortool"
+    feed, _ = _get(f"https://sourceforge.net/projects/{project}/rss?path=/")
+    found = []
+    for path in re.findall(rf"/projects/{project}/files/([^<\s\"]+?\.msi)/download", feed.decode("utf-8", "replace") if feed else ""):
+        version = re.search(r"(\d+(?:\.\d+)+)", os.path.basename(unquote(path)))
+        if version:
+            found.append((version.group(1), unquote(path)))
+    if not found:
+        return {}
+    version, path = max(found, key=lambda t: _version_key(t[0]))
+    url = f"https://downloads.sourceforge.net/project/{project}/" + quote(path)
+    return {"url": url, "version": version, "sha": None, "type": "msi", "home": f"https://{project}.sourceforge.net/"}
+
+
 LATEST = {"Wagnardsoft.DisplayDriverUninstaller": _latest_ddu, "Nvidia.NvidiaApp": _latest_nvidia_app,
           "bp2008.BetterClearTypeTuner": _latest_cleartype_tuner,
-          "krisgfx9.WirelessBattery": _latest_wireless_battery}
-NO_WINGET = {"Nvidia.NvidiaApp", "bp2008.BetterClearTypeTuner", "krisgfx9.WirelessBattery"}
+          "krisgfx9.WirelessBattery": _latest_wireless_battery,
+          "DualMonitorTools.DualMonitorTools": _latest_dual_monitor_tools}
+NO_WINGET = {"Nvidia.NvidiaApp", "bp2008.BetterClearTypeTuner", "krisgfx9.WirelessBattery", "DualMonitorTools.DualMonitorTools"}
+
+
+class BlockedHost(Exception):
+    pass
+
+
+class _GuardRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlparse(newurl).scheme != "https":
+            raise BlockedHost(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_guarded(req, timeout=30):
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_SSL), _GuardRedirect())
+    return opener.open(req, timeout=timeout)
+
+
+def _signature(path):
+    script = '$s = Get-AuthenticodeSignature -LiteralPath $env:KERNEL_VERIFY; "$($s.Status)|$($s.SignerCertificate.Subject)"'
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                           capture_output=True, text=True, timeout=90, env=dict(os.environ, KERNEL_VERIFY=path),
+                           creationflags=NOWIN)
+    except (OSError, subprocess.SubprocessError):
+        return "Unknown", ""
+    lines = (r.stdout or "").strip().splitlines()
+    status, _, subject = (lines[-1] if lines else "").partition("|")
+    name = re.search(r'CN=("[^"]+"|[^,]+)', subject)
+    return status.strip() or "Unknown", (name.group(1).strip('"') if name else "")
+
+
+def _verified(job, path, hash_ok):
+    if hash_ok:
+        job.log("   Verified: the file matches the winget manifest hash")
+        return True
+    status, signer = _signature(path)
+    if status == "Valid":
+        job.log(f"   Verified: valid digital signature from {signer}")
+        return True
+    job.fail_msg = "Blocked: no matching hash and no valid signature"
+    job.log(f"   Blocked: signature status is {status} and there is no matching manifest hash, so the file was deleted")
+    return False
 
 
 def _resolve_latest(pkg_id):
@@ -540,7 +600,7 @@ def fetch_file(url, dest_dir, sha, kind, job):
     req = urllib.request.Request(url, headers=_headers(url))
     ok = False
     try:
-        with _open(req, timeout=30) as r, open(part, "wb") as f:
+        with _open_guarded(req) as r, open(part, "wb") as f:
             if "text/html" in r.headers.get("Content-Type", ""):
                 raise RuntimeError("The publisher returned a web page instead of the installer")
             total = int(r.headers.get("Content-Length") or 0)
@@ -570,10 +630,20 @@ def fetch_file(url, dest_dir, sha, kind, job):
             job.log("   Note: the publisher's file is newer than the winget manifest (its hash is out of date). "
                     "It was still downloaded over HTTPS from the publisher's own server.")
         os.replace(part, final)
+        if kind != "zip" and not _verified(job, final, bool(sha) and not stale):
+            try:
+                os.remove(final)
+            except OSError:
+                pass
+            return False
         job.path, job.size = final, done
         job.done_msg = f"Saved · {human(done)}" + (" · latest from publisher" if stale else "")
         ok = True
         return True
+    except BlockedHost as ex:
+        job.fail_msg = "Blocked: a redirect left HTTPS"
+        job.log(f"   Blocked a redirect to a non-HTTPS address: {ex}")
+        return False
     finally:
         if not ok and os.path.exists(part):
             try:
@@ -610,12 +680,8 @@ def install(pkg_id, job):
     if job.cancelled:
         return False
     if not _ok(rc, text) and "hash" in text.lower():
-        job.log("   Manifest hash is out of date, retrying with the publisher's current installer")
-        winget(["settings", "--enable", "InstallerHashOverride"], job, False)
-        rc, text = winget(["install", "--id", pkg_id, "-e", "--interactive", "--ignore-security-hash",
-                           "--accept-package-agreements"] + COMMON, job)
-        if job.cancelled:
-            return False
+        job.log("   Manifest hash is out of date, fetching the publisher's current installer and checking its signature")
+        return install_direct(pkg_id, job)
     ok = _ok(rc, text)
     job.done_msg, job.fail_msg = "Installed", f"Failed (exit {rc})"
     return ok
@@ -639,6 +705,9 @@ def _unpack_portable(pkg_id, job):
         job.fail_msg = "The download has no program inside"
         return False
     exe = sorted(exes, key=lambda x: ("arm64" in x.lower(), len(x)))[0]
+    if not _verified(job, exe, False):
+        shutil.rmtree(target, ignore_errors=True)
+        return False
     os.startfile(exe)
     job.done_msg = "Extracted and opened"
     job.log(f"   Extracted to {target}")
@@ -652,7 +721,7 @@ def install_direct(pkg_id, job):
         job.fail_msg = "Could not reach the publisher"
         return False
     dest = os.path.join(tempfile.gettempdir(), "kernel-installers")
-    if not fetch_file(info["url"], dest, None, info.get("type") or "exe", job):
+    if not fetch_file(info["url"], dest, info.get("sha"), info.get("type") or "exe", job):
         return False
     if info.get("type") == "zip":
         return _unpack_portable(pkg_id, job)
