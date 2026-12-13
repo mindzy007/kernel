@@ -409,29 +409,38 @@ def _open_guarded(req, timeout=30):
 
 
 def _signature(path):
-    script = '$s = Get-AuthenticodeSignature -LiteralPath $env:KERNEL_VERIFY; "$($s.Status)|$($s.SignerCertificate.Subject)"'
+    script = ('$s = Get-AuthenticodeSignature -LiteralPath $env:KERNEL_VERIFY; '
+              '"$($s.Status)|$($s.SignerCertificate.Subject)|$($s.StatusMessage -replace \'\\s+\', \' \')"')
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                            capture_output=True, text=True, timeout=90, env=dict(os.environ, KERNEL_VERIFY=path),
                            creationflags=NOWIN)
     except (OSError, subprocess.SubprocessError):
-        return "Unknown", ""
+        return "Unknown", "", ""
     lines = (r.stdout or "").strip().splitlines()
-    status, _, subject = (lines[-1] if lines else "").partition("|")
+    status, _, rest = (lines[-1] if lines else "").partition("|")
+    subject, _, detail = rest.partition("|")
     name = re.search(r'CN=("[^"]+"|[^,]+)', subject)
-    return status.strip() or "Unknown", (name.group(1).strip('"') if name else "")
+    return status.strip() or "Unknown", (name.group(1).strip('"') if name else ""), detail.strip()
 
 
 def _verified(job, path, hash_ok):
+    name = os.path.basename(path)
     if hash_ok:
-        job.log("   Verified: the file matches the winget manifest hash")
+        job.log(f"   Verified {name}: it matches the winget manifest hash")
         return True
-    status, signer = _signature(path)
+    status, signer, detail = _signature(path)
+    for _ in range(3):
+        if status != "UnknownError":
+            break
+        time.sleep(2)
+        status, signer, detail = _signature(path)
     if status == "Valid":
-        job.log(f"   Verified: valid digital signature from {signer}")
+        job.log(f"   Verified {name}: valid digital signature from {signer}")
         return True
     job.fail_msg = "Blocked: no matching hash and no valid signature"
-    job.log(f"   Blocked: signature status is {status} and there is no matching manifest hash, so the file was deleted")
+    why = f" ({detail})" if detail else ""
+    job.log(f"   Blocked {name}: signature status is {status}{why} and there is no matching manifest hash, so the file was deleted")
     return False
 
 
@@ -627,8 +636,7 @@ def fetch_file(url, dest_dir, sha, kind, job):
             return False
         stale = bool(sha) and h.hexdigest().lower() != sha.lower()
         if stale:
-            job.log("   Note: the publisher's file is newer than the winget manifest (its hash is out of date). "
-                    "It was still downloaded over HTTPS from the publisher's own server.")
+            job.log(f"   Note: {name} is newer than the winget manifest (its hash is out of date), so its signature decides")
         os.replace(part, final)
         if kind != "zip" and not _verified(job, final, bool(sha) and not stale):
             try:
