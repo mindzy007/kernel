@@ -638,7 +638,8 @@ def fetch_file(url, dest_dir, sha, kind, job):
         if stale:
             job.log(f"   Note: {name} is newer than the winget manifest (its hash is out of date), so its signature decides")
         os.replace(part, final)
-        if kind != "zip" and not _verified(job, final, bool(sha) and not stale):
+        job.hash_ok = bool(sha) and not stale
+        if not (kind == "zip" or name.lower().endswith(".zip")) and not _verified(job, final, job.hash_ok):
             try:
                 os.remove(final)
             except OSError:
@@ -713,7 +714,9 @@ def _unpack_portable(pkg_id, job):
         job.fail_msg = "The download has no program inside"
         return False
     exe = sorted(exes, key=lambda x: ("arm64" in x.lower(), len(x)))[0]
-    if not _verified(job, exe, False):
+    if getattr(job, "hash_ok", False):
+        job.log(f"   Verified {os.path.basename(exe)}: it came from a zip that matches the winget manifest hash")
+    elif not _verified(job, exe, False):
         shutil.rmtree(target, ignore_errors=True)
         return False
     os.startfile(exe)

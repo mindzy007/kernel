@@ -847,7 +847,7 @@ class LogView(QTextEdit):
     a QTextEdit rather than a QPlainTextEdit because that one scrolls a whole line at a time, so wheel scrolling
     could not be eased."""
     HEADER, DETAIL, FAILED, DONE = (242, 242, 242), (160, 160, 160), (240, 124, 124), (122, 200, 146)
-    PAD_X, PAD_Y, GAP, HINT_W = 16, 14, 6, 92
+    PAD_X, PAD_Y, GAP, HINT_W, GUTTER = 16, 14, 6, 92, 10
 
     def __init__(self, clearable=True):
         super().__init__()
@@ -963,7 +963,9 @@ class LogView(QTextEdit):
             return None
         top = self._rect_at(item[0]).top() - self.PAD_Y
         bottom = self._rect_at(item[1]).bottom() + self.PAD_Y
-        return QRectF(0, top, self.viewport().width(), bottom - top)
+        bar = self.verticalScrollBar()
+        gutter = self.GUTTER if bar.maximum() > bar.minimum() else 0
+        return QRectF(0, top, self.viewport().width() - gutter, bottom - top)
 
     def paintEvent(self, e):
         p = QPainter(self.viewport())
