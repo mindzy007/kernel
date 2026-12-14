@@ -5,6 +5,7 @@ manifest, the file is fetched from the publisher's own server and the hash is ve
 """
 import hashlib
 import json
+import glob
 import os
 import re
 import shutil
@@ -45,6 +46,18 @@ def safe_name(raw, fallback="installer"):
     if name.split(".")[0].upper() in ("CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"):
         name = "_" + name
     return name or fallback
+
+
+def purge_old(path, days=1):
+    cutoff = time.time() - days * 86400
+    for root, _, files in os.walk(path):
+        for f in files:
+            full = os.path.join(root, f)
+            try:
+                if os.path.getmtime(full) < cutoff:
+                    os.remove(full)
+            except OSError:
+                pass
 
 
 def secure_dir(name):
@@ -154,8 +167,33 @@ def human(n):
         n /= 1024
 
 
-def winget_path():
+_winget = {}
+
+
+def _package_version(path):
+    folder = os.path.basename(os.path.dirname(path))
+    parts = folder.split("_")
+    digits = re.findall(r"\d+", parts[1]) if len(parts) > 1 else []
+    return tuple(int(d) for d in digits)
+
+
+def _find_winget():
+    root = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    pattern = os.path.join(root, "WindowsApps", "Microsoft.DesktopAppInstaller_*_8wekyb3d8bbwe", "winget.exe")
+    for path in sorted(glob.glob(pattern), key=_package_version, reverse=True):
+        try:
+            r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20, creationflags=NOWIN)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0 and r.stdout.strip():
+            return path
     return shutil.which("winget")
+
+
+def winget_path():
+    if "path" not in _winget:
+        _winget["path"] = _find_winget()
+    return _winget["path"]
 
 
 def _noise(s):
@@ -717,10 +755,10 @@ def install(pkg_id, job):
 
 
 def _unpack_portable(pkg_id, job):
-    """A portable app shipped as a zip: extract it under %LOCALAPPDATA%\\kernel\\apps and open its program."""
+    """A portable app shipped as a zip: extract it under Program Files\\Kernel\\apps and open its program."""
     import zipfile
-    name = pkg_id.split(".")[-1]
-    target = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "kernel", "apps", name)
+    name = safe_name(pkg_id.split(".")[-1])
+    target = os.path.join(secure_dir("apps"), name)
     job.update(progress=-1, message="Extracting…")
     try:
         os.makedirs(target, exist_ok=True)
@@ -752,6 +790,7 @@ def install_direct(pkg_id, job):
         job.fail_msg = "Could not reach the publisher"
         return False
     dest = secure_dir("installers")
+    purge_old(dest)
     if not fetch_file(info["url"], dest, info.get("sha"), info.get("type") or "exe", job):
         return False
     if info.get("type") == "zip":

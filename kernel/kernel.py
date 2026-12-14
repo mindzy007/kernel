@@ -369,6 +369,13 @@ def guess_location(name, publisher, install, icon, command):
     return ""
 
 
+def uninstall_command(app):
+    command = os.path.expandvars(app["command"])
+    if app.get("user"):
+        return ["runas", "/trustlevel:0x20000", command], False
+    return command, True
+
+
 def installed_apps():
     import winreg
     path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -403,7 +410,8 @@ def installed_apps():
                     if size <= 0 and not measurable(location):
                         continue
                     entry = {"name": name, "publisher": str(value("Publisher") or "").strip(), "location": location,
-                             "size": size, "uwp": False, "game": False, "uri": "", "command": command}
+                             "size": size, "uwp": False, "game": False, "uri": "", "command": command,
+                             "user": hive == winreg.HKEY_CURRENT_USER}
                     keep = apps.norm(name)
                     if keep not in found or found[keep]["size"] < size:
                         found[keep] = entry
@@ -575,7 +583,7 @@ def harden_subprocess():
     tools = {"powershell": os.path.join(system32, "WindowsPowerShell", "v1.0", "powershell.exe"),
              "explorer": os.path.join(root, "explorer.exe")}
     for tool in ("taskkill", "tasklist", "sc", "powercfg", "icacls", "reg", "ping", "netsh", "dism", "sfc", "cmd",
-                 "bcdedit", "schtasks", "wevtutil", "fsutil", "attrib", "net", "takeown"):
+                 "bcdedit", "schtasks", "wevtutil", "fsutil", "attrib", "net", "takeown", "runas"):
         tools[tool] = os.path.join(system32, tool + ".exe")
     original = subprocess.Popen.__init__
 
@@ -6946,7 +6954,8 @@ class Kernel(QWidget):
         owned = self.kernel_record(app)
         if not owned:
             btn.setText("Uninstall")
-            subprocess.Popen(app["command"], shell=True)
+            args, shell = uninstall_command(app)
+            subprocess.Popen(args, shell=shell)
             return
         btn.setText("Uninstalling…")
         btn.setEnabled(False)
@@ -6954,7 +6963,8 @@ class Kernel(QWidget):
         def work():
             pkg, rec = owned
             try:
-                subprocess.run(app["command"], shell=True)
+                args, shell = uninstall_command(app)
+                subprocess.run(args, shell=shell)
                 shown = {apps.norm(d) for d in rec["display"]}
                 deadline = time.time() + 180
                 while time.time() < deadline:
@@ -8143,6 +8153,12 @@ class Kernel(QWidget):
             expected = digest.lower().split(":", 1)[1] if digest.lower().startswith("sha256:") else ""
             folder = apps.secure_dir("updates") if self.update_installs else self.cfg.download_dir
             os.makedirs(folder, exist_ok=True)
+            if self.update_installs:
+                for old in os.listdir(folder):
+                    try:
+                        os.remove(os.path.join(folder, old))
+                    except OSError:
+                        pass
             dest = os.path.join(folder, name)
             part = dest + ".part"
             req = urllib.request.Request(url, headers={"User-Agent": "Kernel-Updater"})
