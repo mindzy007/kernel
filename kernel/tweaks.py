@@ -117,6 +117,12 @@ ONEDRIVE_DIRS = (r"%LOCALAPPDATA%\Microsoft\OneDrive", r"%ProgramData%\Microsoft
                  r"%SystemDrive%\OneDriveTemp")
 
 
+def _microsoft_signed(path):
+    import apps
+    status, signer, _ = apps._signature(path)
+    return status == "Valid" and "microsoft" in signer.lower()
+
+
 def t_onedrive(log):
     run(["taskkill", "/f", "/im", "OneDrive.exe"])
     for sub in ("SysWOW64", "System32"):
@@ -128,7 +134,10 @@ def t_onedrive(log):
     setup = os.path.join(local, "OneDriveSetup.exe")
     for path in glob.glob(os.path.join(local, "*", "OneDriveSetup.exe")) + [setup]:
         if os.path.isfile(path):
-            run([path, "/uninstall"])
+            if _microsoft_signed(path):
+                run([path, "/uninstall"])
+            else:
+                log(f"Skipped {path}: it is not signed by Microsoft.")
     for d in ONEDRIVE_DIRS:
         shutil.rmtree(os.path.expandvars(d), ignore_errors=True)
     home = os.path.expandvars(r"%USERPROFILE%\OneDrive")
@@ -1127,13 +1136,26 @@ NVIDIA_MARKER = os.path.join(os.environ.get("APPDATA", ""), "kernel", "nvidia_pr
 
 
 
+class _Fetch:
+    def __init__(self, log):
+        self.log = log
+        self.cancelled = False
+        self.fail_msg = ""
+        self.path = None
+        self.size = 0
+        self.done_msg = ""
+        self.hash_ok = False
+
+    def update(self, **kw):
+        pass
+
+
 def _npi_exe(log):
-    import urllib.request
     import zipfile
     import apps
     if not glob.glob(os.path.expandvars(r"%SystemRoot%\System32\nvapi64.dll")):
         raise RuntimeError("No NVIDIA driver found. Install the NVIDIA driver first.")
-    tool_dir = os.path.join(os.environ.get("APPDATA", ""), "kernel", "npi")
+    tool_dir = apps.secure_dir("npi")
     find = lambda: next(iter(glob.glob(os.path.join(tool_dir, "**", "nvidiaProfileInspector.exe"), recursive=True)), None)
     exe = find()
     if not exe:
@@ -1141,17 +1163,18 @@ def _npi_exe(log):
         info = apps.show("Orbmu2k.nvidiaProfileInspector")
         if not info.get("url"):
             raise RuntimeError("Could not look up NVIDIA Profile Inspector (is winget working?).")
-        os.makedirs(tool_dir, exist_ok=True)
-        zpath = os.path.join(tool_dir, "npi.zip")
-        req = urllib.request.Request(info["url"], headers={"User-Agent": "kernel/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as r, open(zpath, "wb") as f:
-            shutil.copyfileobj(r, f)
-        with zipfile.ZipFile(zpath) as zf:
+        fetch = _Fetch(log)
+        if not apps.fetch_file(info["url"], tool_dir, info.get("sha"), "zip", fetch):
+            raise RuntimeError(fetch.fail_msg or "Could not download NVIDIA Profile Inspector.")
+        with zipfile.ZipFile(fetch.path) as zf:
             zf.extractall(tool_dir)
-        os.remove(zpath)
+        os.remove(fetch.path)
         exe = find()
         if not exe:
             raise RuntimeError("nvidiaProfileInspector.exe was not found in the download.")
+        if not fetch.hash_ok and not apps._verified(fetch, exe, False):
+            shutil.rmtree(tool_dir, ignore_errors=True)
+            raise RuntimeError(fetch.fail_msg)
     return exe
 
 
@@ -1170,7 +1193,8 @@ def _nvidia_defaults_nip():
         raw = f.read()
     text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig")
     text = re.sub(r"<SettingValue>[^<]*</SettingValue>", "<SettingValue>0</SettingValue>", text)
-    path = os.path.join(os.environ.get("TEMP", ""), "kernel_nvidia_defaults.nip")
+    import apps
+    path = os.path.join(apps.secure_dir("tmp"), "kernel_nvidia_defaults.nip")
     with open(path, "w", encoding="utf-16") as f:
         f.write(text)
     return path

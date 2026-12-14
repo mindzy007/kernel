@@ -38,6 +38,26 @@ _SSL = _ssl_context()
 def _open(req, timeout=30):
     return urllib.request.urlopen(req, timeout=timeout, context=_SSL)
 
+
+def safe_name(raw, fallback="installer"):
+    name = os.path.basename(str(raw or "").replace("\\", "/")).strip().strip(".")
+    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name)
+    if name.split(".")[0].upper() in ("CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"):
+        name = "_" + name
+    return name or fallback
+
+
+def secure_dir(name):
+    root = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    path = os.path.join(root, "Kernel", name)
+    try:
+        os.makedirs(path, exist_ok=True)
+        return path
+    except OSError:
+        fallback = os.path.join(tempfile.gettempdir(), "kernel-" + name)
+        os.makedirs(fallback, exist_ok=True)
+        return fallback
+
 DIRECT = {"UniversalAudio.UAConnect": "https://www.uaudio.com/apps/uaconnect/win/installer"}
 
 CATALOG = [
@@ -601,7 +621,7 @@ def info(pkg_id, refresh=False):
 
 def fetch_file(url, dest_dir, sha, kind, job):
     os.makedirs(dest_dir, exist_ok=True)
-    name = unquote(os.path.basename(urlparse(url).path)) or "installer"
+    name = safe_name(unquote(os.path.basename(urlparse(url).path)))
     if "." not in name:
         name += "." + EXT.get(kind, "exe")
     final = os.path.join(dest_dir, name)
@@ -731,7 +751,7 @@ def install_direct(pkg_id, job):
     if not info.get("url"):
         job.fail_msg = "Could not reach the publisher"
         return False
-    dest = os.path.join(tempfile.gettempdir(), "kernel-installers")
+    dest = secure_dir("installers")
     if not fetch_file(info["url"], dest, info.get("sha"), info.get("type") or "exe", job):
         return False
     if info.get("type") == "zip":
@@ -945,7 +965,7 @@ def purge(pkg_id, name, location="", log=lambda text: None):
                 pass
     except ImportError:
         pass
-    cache = os.path.join(tempfile.gettempdir(), "kernel-installers")
+    cache = secure_dir("installers")
     if os.path.isdir(cache):
         for entry in os.listdir(cache):
             if any(c in norm(entry) for c in cands):

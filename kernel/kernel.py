@@ -6,6 +6,7 @@ import json
 import math
 import os
 import queue
+import hashlib
 import re
 import shutil
 import subprocess
@@ -566,6 +567,27 @@ def is_admin():
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
+
+
+def harden_subprocess():
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    system32 = os.path.join(root, "System32")
+    tools = {"powershell": os.path.join(system32, "WindowsPowerShell", "v1.0", "powershell.exe"),
+             "explorer": os.path.join(root, "explorer.exe")}
+    for tool in ("taskkill", "tasklist", "sc", "powercfg", "icacls", "reg", "ping", "netsh", "dism", "sfc", "cmd",
+                 "bcdedit", "schtasks", "wevtutil", "fsutil", "attrib", "net", "takeown"):
+        tools[tool] = os.path.join(system32, tool + ".exe")
+    original = subprocess.Popen.__init__
+
+    def init(self, args, *a, **k):
+        if isinstance(args, (list, tuple)) and args:
+            first = str(args[0])
+            key = first.lower()[:-4] if first.lower().endswith(".exe") else first.lower()
+            if os.path.basename(first) == first and key in tools and os.path.isfile(tools[key]):
+                args = [tools[key], *args[1:]]
+        original(self, args, *a, **k)
+
+    subprocess.Popen.__init__ = init
 
 
 def relaunch_as_admin():
@@ -3316,7 +3338,7 @@ class JobRow(HoverFrame):
             if os.path.isdir(target):
                 os.startfile(target)
             else:
-                subprocess.Popen(f'explorer /select,"{target}"')
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(target)])
 
 
 class IOSScrollBar(QWidget):
@@ -7226,7 +7248,7 @@ class Kernel(QWidget):
         if is_dir:
             os.startfile(path)
         else:
-            subprocess.Popen(f'explorer /select,"{path}"')
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
 
     def app_actions(self, pkg_id):
         def dl(job):
@@ -7627,8 +7649,9 @@ class Kernel(QWidget):
         candidates = [
             os.path.join(base, "monitor-helper", "kernel-monitor.exe"),
             os.path.join(base, "monitor-helper", "out", "kernel-monitor.exe"),
-            os.path.join(os.environ.get("TEMP", ""), "kernel-monitor-build", "kernel-monitor.exe"),
         ]
+        if not getattr(sys, "frozen", False):
+            candidates.append(os.path.join(os.environ.get("TEMP", ""), "kernel-monitor-build", "kernel-monitor.exe"))
         return next((path for path in candidates if os.path.isfile(path)), None)
 
     def start_monitor(self):
@@ -8079,13 +8102,19 @@ class Kernel(QWidget):
             return "portable"
         return "setup"
 
+    @staticmethod
+    def update_version(tag):
+        match = re.fullmatch(r"[vV]?(\d+(?:\.\d+){1,3})", str(tag or "").strip())
+        return tuple(int(x) for x in match.group(1).split(".")) if match else None
+
     def resolve_update_asset(self, tag):
-        """(url, file name, size) of the release file that matches this copy of the app."""
+        """(url, file name, size, sha256 digest) of the release file that matches this copy of the app."""
         import urllib.request
         from urllib.parse import quote
         kind = self.update_kind()
         name = f"Kernel-{'Portable' if kind == 'portable' else 'Setup'}-{tag.lstrip('vV')}.exe"
-        guess = (f"https://github.com/{UPDATE_REPO}/releases/download/{quote(tag)}/{name}", name, 0)
+        prefix = f"https://github.com/{UPDATE_REPO}/releases/download/"
+        guess = (f"{prefix}{quote(tag)}/{name}", name, 0, "")
         try:
             req = urllib.request.Request(
                 f"https://api.github.com/repos/{UPDATE_REPO}/releases/tags/{quote(tag)}",
@@ -8093,11 +8122,12 @@ class Kernel(QWidget):
             with apps._open(req, 8) as r:
                 data = json.loads(r.read().decode("utf-8"))
             exes = [a for a in data.get("assets", [])
-                    if str(a.get("name", "")).lower().endswith(".exe") and a.get("browser_download_url")]
+                    if str(a.get("name", "")).lower().endswith(".exe")
+                    and str(a.get("browser_download_url") or "").startswith(prefix)]
             exes.sort(key=lambda a: kind not in str(a.get("name", "")).lower())
             if exes:
                 a = exes[0]
-                return a["browser_download_url"], os.path.basename(str(a["name"])), int(a.get("size") or 0)
+                return a["browser_download_url"], apps.safe_name(a["name"]), int(a.get("size") or 0), str(a.get("digest") or "")
         except Exception:
             pass
         return guess
@@ -8109,13 +8139,15 @@ class Kernel(QWidget):
 
         def work(job):
             import urllib.request
-            url, name, total = self.resolve_update_asset(tag)
-            folder = os.path.join(tempfile.gettempdir(), "kernel-update") if self.update_installs else self.cfg.download_dir
+            url, name, total, digest = self.resolve_update_asset(tag)
+            expected = digest.lower().split(":", 1)[1] if digest.lower().startswith("sha256:") else ""
+            folder = apps.secure_dir("updates") if self.update_installs else self.cfg.download_dir
             os.makedirs(folder, exist_ok=True)
             dest = os.path.join(folder, name)
             part = dest + ".part"
             req = urllib.request.Request(url, headers={"User-Agent": "Kernel-Updater"})
             got = 0
+            sha = hashlib.sha256()
             with apps._open(req, 30) as r, open(part, "wb") as f:
                 total = int(r.headers.get("Content-Length") or total or 0)
                 while not job.cancelled:
@@ -8123,14 +8155,18 @@ class Kernel(QWidget):
                     if not chunk:
                         break
                     f.write(chunk)
+                    sha.update(chunk)
                     got += len(chunk)
                     if total:
                         job.update(progress=got / total, message=f"{apps.human(got)} / {apps.human(total)}")
-            if job.cancelled or (total and got < total):
+            if job.cancelled or (total and got < total) or not expected or sha.hexdigest() != expected:
                 try:
                     os.remove(part)
                 except OSError:
                     pass
+                if not job.cancelled and (not expected or sha.hexdigest() != expected):
+                    self.logged.emit("Update rejected: the download does not match the checksum GitHub published for it"
+                                     if expected else "Update rejected: the release has no published checksum to verify")
                 return False
             os.replace(part, dest)
             job.update(path=dest, size=got)
@@ -8222,7 +8258,9 @@ class Kernel(QWidget):
             self.set_update_status("No release published yet")
         elif error or not tag:
             self.set_update_status("Couldn't reach the update server, try again")
-        elif tag.lstrip("vV").lower() != VERSION.lstrip("vV").lower():
+        elif self.update_version(tag) is None:
+            self.set_update_status("Couldn't read the update version, try again")
+        elif self.update_version(tag) > self.update_version(VERSION):
             self.update_url, self.update_tag, self.update_file = url, tag, ""
             self.update_download.setText(self.update_label)
             self.update_download.setEnabled(True)
@@ -8606,6 +8644,7 @@ class Kernel(QWidget):
 
 
 if __name__ == "__main__":
+    harden_subprocess()
     os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
     if not is_admin():
         relaunch_as_admin()

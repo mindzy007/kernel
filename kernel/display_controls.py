@@ -1,6 +1,7 @@
 """NVIDIA NVAPI display controls and primary-display refresh-rate helpers."""
 import ctypes
 import math
+import os
 from ctypes import wintypes
 
 
@@ -39,7 +40,7 @@ class NVIDIAControl:
         if ctypes.sizeof(ctypes.c_void_p) != 8:
             raise NVIDIAUnavailable("NVIDIA display controls require a 64-bit build.")
         try:
-            self._dll = ctypes.WinDLL("nvapi64.dll")
+            self._dll = ctypes.WinDLL(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvapi64.dll"))
             query = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_uint32)(
                 ("nvapi_QueryInterface", self._dll))
         except (AttributeError, OSError) as ex:
