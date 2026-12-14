@@ -738,17 +738,22 @@ def download(pkg_id, dest, job):
 
 
 def install(pkg_id, job):
-    if pkg_id in DIRECT or pkg_id in NO_WINGET or _resolve_latest(pkg_id):
-        return install_direct(pkg_id, job)
+    info = None
+    if not (pkg_id in DIRECT or pkg_id in NO_WINGET or _resolve_latest(pkg_id)):
+        job.update(progress=-1, message="Looking up publisher download…")
+        info = show(pkg_id)
+        if not info.get("url"):
+            return _winget_interactive(pkg_id, job)
+    return install_direct(pkg_id, job, info)
+
+
+def _winget_interactive(pkg_id, job):
     job.update(progress=-1, message="Starting…")
     job.log(f"Installing {pkg_id}")
     rc, text = winget(["install", "--id", pkg_id, "-e", "--interactive",
                        "--accept-package-agreements"] + COMMON, job)
     if job.cancelled:
         return False
-    if not _ok(rc, text) and "hash" in text.lower():
-        job.log("   Manifest hash is out of date, fetching the publisher's current installer and checking its signature")
-        return install_direct(pkg_id, job)
     ok = _ok(rc, text)
     job.done_msg, job.fail_msg = "Installed", f"Failed (exit {rc})"
     return ok
@@ -783,9 +788,9 @@ def _unpack_portable(pkg_id, job):
     return True
 
 
-def install_direct(pkg_id, job):
-    job.update(progress=-1, message="Looking up publisher download?")
-    info = show(pkg_id)
+def install_direct(pkg_id, job, info=None):
+    job.update(progress=-1, message="Looking up publisher download…")
+    info = info or show(pkg_id)
     if not info.get("url"):
         job.fail_msg = "Could not reach the publisher"
         return False
@@ -795,7 +800,7 @@ def install_direct(pkg_id, job):
         return False
     if info.get("type") == "zip":
         return _unpack_portable(pkg_id, job)
-    job.update(progress=-1, message="Launching installer?")
+    job.update(progress=-1, message="Launching installer…")
     os.startfile(job.path)
     job.done_msg = "Installer opened"
     return True
@@ -844,17 +849,6 @@ def is_present(catalog_name):
 
 
 _ALIASES = {"Microsoft.VisualStudioCode": {"code"}, "Valve.Steam": {"steam"}}
-_KEEP = {"Valve.Steam": ("steamapps",)}
-_HOME_DIRS = {"Microsoft.VisualStudioCode": (".vscode",)}
-
-
-def _candidates(pkg_id, name):
-    parts = {norm(name), norm(pkg_id.split(".")[-1])} | _ALIASES.get(pkg_id, set())
-    return {c for c in parts if len(c) >= 3 and not c.isdigit()}
-
-
-def _env(name):
-    return os.environ.get(name) or ""
 
 
 def _is_link(path):
@@ -864,176 +858,9 @@ def _is_link(path):
         return False
 
 
-def _rmtree(path, keep=()):
-    """Delete a folder (never following links). With `keep`, those sub-folders survive and so does their parent."""
-    if not os.path.lexists(path):
-        return False
-    if _is_link(path):
-        try:
-            os.rmdir(path)
-        except OSError:
-            pass
-        return True
-    import stat
-
-    def clear(func, target, _err):
-        try:
-            os.chmod(target, stat.S_IWRITE)
-            func(target)
-        except OSError:
-            pass
-    keep = {k.lower() for k in keep}
-    if keep:
-        for entry in os.listdir(path):
-            if entry.lower() not in keep:
-                _rmtree(os.path.join(path, entry))
-        return True
-    try:
-        shutil.rmtree(path, onexc=clear)
-    except TypeError:
-        shutil.rmtree(path, onerror=clear)
-    return True
-
-
-def _protected_roots():
-    home = _env("USERPROFILE")
-    roots = [_env("SystemRoot"), _env("ProgramFiles"), _env("ProgramFiles(x86)"), _env("ProgramW6432"), _env("ProgramData"),
-             home, _env("APPDATA"), _env("LOCALAPPDATA"), os.path.join(_env("LOCALAPPDATA"), "Programs"),
-             os.path.join(home, "AppData"), os.path.join(home, "AppData", "LocalLow"), os.path.join(home, "Desktop"),
-             os.path.join(home, "Documents"), os.path.join(home, "Downloads"), os.path.dirname(home)]
-    return {os.path.normcase(os.path.abspath(r)) for r in roots if r}
-
-
-def _allowed_install_roots():
-    return [r for r in (_env("ProgramFiles"), _env("ProgramFiles(x86)"), _env("ProgramW6432"), _env("LOCALAPPDATA"),
-                        _env("APPDATA"), _env("ProgramData")) if r]
-
-
 def _inside(path, roots):
     p = os.path.normcase(os.path.abspath(path))
     return any(p.startswith(os.path.normcase(os.path.abspath(r)).rstrip("\\") + "\\") for r in roots)
-
-
-def purge(pkg_id, name, location="", log=lambda text: None):
-    """Remove an uninstalled app's leftovers: its install folder, its AppData / ProgramData folders, shortcuts,
-    registry keys and startup entries. Returns what was removed."""
-    removed = []
-    cands = _candidates(pkg_id, name)
-    publisher = norm(pkg_id.split(".")[0]) if "." in pkg_id else ""
-    keep = _KEEP.get(pkg_id, ())
-    protected = _protected_roots()
-
-    def drop(path, why):
-        p = os.path.normcase(os.path.abspath(path))
-        if p in protected or len(p) <= 3 or not os.path.lexists(path):
-            return
-        try:
-            _rmtree(path, keep)
-            removed.append(path)
-            log(f"   Removed {path}")
-        except OSError:
-            log(f"   Could not remove {path}")
-
-    if location and os.path.isdir(location) and _inside(location, _allowed_install_roots()):
-        drop(location, "install folder")
-    base = os.path.join(_env("LOCALAPPDATA"), "Programs")
-    for root in (_env("APPDATA"), _env("LOCALAPPDATA"), _env("ProgramData"), base, _env("ProgramFiles"), _env("ProgramFiles(x86)")):
-        if not root or not os.path.isdir(root):
-            continue
-        try:
-            entries = os.listdir(root)
-        except OSError:
-            continue
-        for entry in entries:
-            path = os.path.join(root, entry)
-            if not os.path.isdir(path):
-                continue
-            if norm(entry) in cands:
-                drop(path, "app data")
-            elif publisher and norm(entry) == publisher and cands:
-                try:
-                    for sub in os.listdir(path):
-                        if norm(sub) in cands:
-                            drop(os.path.join(path, sub), "app data")
-                    if not os.listdir(path):
-                        os.rmdir(path)
-                except OSError:
-                    pass
-    for hidden in _HOME_DIRS.get(pkg_id, ()):
-        drop(os.path.join(_env("USERPROFILE"), hidden), "home folder")
-    shortcut_dirs = [os.path.join(_env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs"),
-                     os.path.join(_env("ProgramData"), "Microsoft", "Windows", "Start Menu", "Programs"),
-                     os.path.join(_env("USERPROFILE"), "Desktop"), os.path.join(_env("PUBLIC"), "Desktop")]
-    for folder in shortcut_dirs:
-        if not folder or not os.path.isdir(folder):
-            continue
-        for entry in os.listdir(folder):
-            stem = entry[:-4] if entry.lower().endswith(".lnk") else entry
-            if norm(stem) in cands:
-                path = os.path.join(folder, entry)
-                try:
-                    if os.path.isdir(path):
-                        drop(path, "shortcut folder")
-                    else:
-                        os.remove(path)
-                        removed.append(path)
-                        log(f"   Removed {path}")
-                except OSError:
-                    pass
-    try:
-        import winreg
-        for hive, base_key in ((winreg.HKEY_CURRENT_USER, r"Software"), (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE"),
-                               (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node")):
-            for parent in [base_key] + [base_key + "\\" + p for p in _subkeys(hive, base_key) if norm(p) == publisher and publisher]:
-                for sub in _subkeys(hive, parent):
-                    if norm(sub) in cands and norm(sub) not in ("microsoft", "classes", "policies", "wow6432node"):
-                        if _delete_key(hive, parent + "\\" + sub):
-                            removed.append(f"registry {parent}\\{sub}")
-                            log(f"   Removed registry key {parent}\\{sub}")
-        for hive, run in ((winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"),
-                          (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run")):
-            try:
-                with winreg.OpenKey(hive, run, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
-                    values = [winreg.EnumValue(key, i)[0] for i in range(winreg.QueryInfoKey(key)[1])]
-                    for value in values:
-                        if norm(value) in cands:
-                            winreg.DeleteValue(key, value)
-                            removed.append(f"startup entry {value}")
-                            log(f"   Removed startup entry {value}")
-            except OSError:
-                pass
-    except ImportError:
-        pass
-    cache = secure_dir("installers")
-    if os.path.isdir(cache):
-        for entry in os.listdir(cache):
-            if any(c in norm(entry) for c in cands):
-                try:
-                    os.remove(os.path.join(cache, entry))
-                except OSError:
-                    pass
-    return removed
-
-
-def _subkeys(hive, path):
-    import winreg
-    try:
-        with winreg.OpenKey(hive, path) as key:
-            return [winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0])]
-    except OSError:
-        return []
-
-
-def _delete_key(hive, path):
-    """Delete a registry key with everything under it."""
-    import winreg
-    for child in _subkeys(hive, path):
-        _delete_key(hive, path + "\\" + child)
-    try:
-        winreg.DeleteKey(hive, path)
-        return True
-    except OSError:
-        return False
 
 
 def vcredists_complete():

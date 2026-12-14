@@ -6974,8 +6974,6 @@ class Kernel(QWidget):
                 else:
                     self.uninstall_done.emit(btn, "Uninstall")
                     return
-                self.uninstall_done.emit(btn, "Cleaning up…")
-                apps.purge(pkg, rec["name"], app.get("location") or "")
                 self.cfg.kernel_installs.pop(pkg, None)
                 self.cfg.save()
                 self.uninstall_done.emit(btn, "Removed")
