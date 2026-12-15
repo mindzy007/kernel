@@ -1875,6 +1875,7 @@ class PathChip(QWidget):
     """Button-like chip: "Open in Explorer" plus the folder path. Fades a brighter fill in on hover."""
     clicked = Signal()
     PAD, GAP, H = 10, 10, 30
+    TEXT_LIFT = 34  # how much the text brightens on hover
 
     def __init__(self, path, dark=False):
         super().__init__()
@@ -1944,6 +1945,9 @@ class PathChip(QWidget):
         if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
             self.clicked.emit()
 
+    def shorten(self, fm, room):
+        return fm.elidedText(self.path, Qt.ElideMiddle, room)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
@@ -1956,7 +1960,7 @@ class PathChip(QWidget):
         if fm.horizontalAdvance(self.path) <= room + 2:
             text = self.path
         else:
-            text = fm.elidedText(self.path, Qt.ElideMiddle, max(room, 0))
+            text = self.shorten(fm, max(room, 0))
         tw = fm.horizontalAdvance(text)
         box_w = min(self.width(), self.PAD * 2 + tw)
         r = device_snap(self, QRectF(0, 0, box_w, self.height()))
@@ -1965,7 +1969,7 @@ class PathChip(QWidget):
         p.drawRoundedRect(r, 8, 8)
         if room > 20:
             p.setFont(self.font())
-            g = int(138 + 34 * h)
+            g = int(138 + self.TEXT_LIFT * h)
             p.setPen(QColor(g, g, g))
             baseline = (self.height() - fm.height()) // 2 + fm.ascent()
             p.drawText(int(self.PAD), baseline, text)
@@ -2801,86 +2805,147 @@ class RunRow(Row):
         self.b.setEnabled(not active)
 
 
-class SourceLink(QWidget):
-    """The download's site in a small chip like the folder-path chips, at most CHIP_MAX wide. Hovering it shows
-    'Click to copy link' and clicking copies the full URL. Nothing changes colour on hover."""
-    HINT, DONE = "Click to copy link", "Copied"
-    CHIP_MAX, H, PAD, HINT_GAP = 100, 30, 10, 12
+class CopyPop(QWidget):
+    """A tiny frosted-glass 'Copied' bubble that rises in at the click, stays pinned to that spot on the page (it
+    is a child of the page content, so it scrolls away with it) and fades out."""
+    HOLD_MS, H, RISE = 1300, 28, 6
 
-    def __init__(self):
-        super().__init__()
-        self.url = ""
-        self.host = ""
-        self._inside = False
-        self._copied = False
-        self._copy_id = 0
-        self.setObjectName("muted")
-        self.setFixedHeight(self.H)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.setMouseTracking(True)
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setWeight(QFont.Medium)
+        self.setFont(f)
+        self.text = "Copied"
+        self.o = 0.0
+        self.blur = None
+        self.base = QPoint()
+        self.src = QPoint()
+        self.setFixedSize(QFontMetrics(f).horizontalAdvance(self.text) + 26, self.H)
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(self.HOLD_MS)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.setEasingCurve(QEasingCurve.Linear)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self.hide)
+        self.hide()
 
-    def set_url(self, url):
-        self.url = url
-        # just the site's main name (mozilla.net, not download-installer.cdn.mozilla.net) so it fits the chip
-        self.host = ".".join(urlsplit(url).netloc.split(".")[-2:])
+    def _step(self, v):
+        v = float(v)
+        if v < 0.12:
+            u = v / 0.12
+            self.o = 1 - (1 - u) ** 3
+        elif v < 0.78:
+            self.o = 1.0
+        else:
+            u = (v - 0.78) / 0.22
+            self.o = 1 - u * u
+        rise = self.RISE * (1 - self.o) if v < 0.5 else 0
+        self.move(self.base.x(), self.base.y() + int(rise))
         self.update()
 
-    def sizeHint(self):
-        return QSize(0, self.H)
-
-    def minimumSizeHint(self):
-        return QSize(0, self.H)
-
-    def link_rect(self):
-        """The chip, which is also the clickable area."""
-        self.ensurePolished()
-        text_w = QFontMetrics(self.font()).horizontalAdvance(self.host)
-        return QRectF(0, 0, min(self.CHIP_MAX, self.PAD * 2 + text_w + 2), self.H)
+    def pop(self, gx, gy):
+        """Show the bubble just above the screen point (gx, gy), or just below it when there is no room above.
+        It lives in the page content, so it stays on the spot that was clicked as the page scrolls."""
+        win, content = self.window(), self.parentWidget()
+        self.anim.stop()
+        self.hide()
+        self.blur = blurred(win.grab(), radius=16)
+        w, h = self.width(), self.height()
+        at = content.mapFromGlobal(QPoint(gx, gy))
+        x = max(8, min(at.x() - w // 2, content.width() - w - 8))
+        y = at.y() - h - 14
+        if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
+            y = at.y() + 18
+        self.base = QPoint(x, y)
+        self.src = win.mapFromGlobal(content.mapToGlobal(self.base))
+        self.o = 0.0
+        self.move(x, y + self.RISE)
+        self.raise_()
+        self.show()
+        self.anim.start()
 
     def paintEvent(self, _):
-        chip = self.link_rect()
-        fm = QFontMetrics(self.font())
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        p.setBrush(QColor(255, 255, 255, 14))
-        p.setPen(QPen(QColor(255, 255, 255, 14), 1.0 / self.devicePixelRatioF()))
-        p.drawRoundedRect(device_snap(self, chip), 8, 8)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+        p.setOpacity(max(0.0, min(1.0, self.o)))
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, QRectF(self.rect()))
+        path = QPainterPath()
+        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10, 10)
+        edge = QPainterPath()
+        edge.addRoundedRect(line, 10, 10)
+        p.setClipPath(path)
+        p.fillPath(path, QColor(13, 13, 13))
+        if self.blur is not None:
+            win = self.window()
+            k = self.blur.width() / max(win.width(), 1)
+            o = self.src
+            p.drawPixmap(QRectF(self.rect()), self.blur,
+                         QRectF(o.x() * k, o.y() * k, self.width() * k, self.height() * k))
+            p.fillPath(path, QColor(13, 13, 13, 115))
+        p.setClipping(False)
+        p.setPen(QPen(QColor(255, 255, 255, 26), hair))
+        p.drawPath(edge)
+        p.setPen(QColor(235, 235, 235))
         p.setFont(self.font())
-        p.setPen(QColor(138, 138, 138))
-        room = int(chip.width()) - self.PAD * 2
-        p.drawText(chip.adjusted(self.PAD, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter,
-                   fm.elidedText(self.host, Qt.ElideRight, room))
-        if self._copied or self._inside:
-            p.setPen(QColor("#7ee0a0") if self._copied else QColor(MUTED))
-            p.drawText(QRectF(chip.right() + self.HINT_GAP, 0, self.width(), self.H), Qt.AlignLeft | Qt.AlignVCenter,
-                       self.DONE if self._copied else self.HINT)
+        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
 
-    def _set_inside(self, inside):
-        if inside != self._inside:
-            self._inside = inside
-            self.setCursor(Qt.PointingHandCursor if inside else Qt.ArrowCursor)
-            self.update()
 
-    def mouseMoveEvent(self, e):
-        self._set_inside(bool(self.url) and self.link_rect().contains(e.position()))
+class SourceLink(PathChip):
+    """The download URL in the same chip as the folder paths. Clicking it copies the URL and the 'Copied' bubble
+    pops up. The chip brightens slightly on hover; its text stays the same colour."""
+    TEXT_LIFT = 0
+    hovered = Signal(bool)
 
-    def leaveEvent(self, e):
-        self._set_inside(False)
+    def __init__(self):
+        super().__init__("")
+        self.url = ""
 
-    def mousePressEvent(self, e):
-        if e.button() != Qt.LeftButton or not self.url or not self.link_rect().contains(e.position()):
-            return super().mousePressEvent(e)
-        QApplication.clipboard().setText(self.url)
-        self._copied = True
-        self._copy_id += 1
-        copy_id = self._copy_id
+    def set_url(self, url):
+        self.url = self.path = url
+        self.updateGeometry()
         self.update()
 
-        def restore():
-            if isValid(self) and self._copy_id == copy_id:
-                self._copied = False
-                self.update()
-        QTimer.singleShot(1200, restore)
+    def shorten(self, fm, room):
+        """The whole URL if it fits, else site/…/file name, so both ends stay readable."""
+        if fm.horizontalAdvance(self.url) <= room:
+            return self.url
+        parts = urlsplit(self.url)
+        name = parts.path.rsplit("/", 1)[-1]
+        head = f"{parts.scheme}://{parts.netloc}/…/"
+        left = room - fm.horizontalAdvance(head)
+        if parts.netloc and name and left >= 90:
+            return head + fm.elidedText(name, Qt.ElideMiddle, left)
+        return fm.elidedText(self.url, Qt.ElideMiddle, room)
+
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        self.hovered.emit(True)
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self.hovered.emit(False)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
+            QApplication.clipboard().setText(self.url)
+            self.flash_copied(e.globalPosition().toPoint())
+
+    def flash_copied(self, global_pos):
+        host = self.parentWidget()
+        while host is not None and not isinstance(host, QScrollArea):
+            host = host.parentWidget()
+        content = host.widget() if host is not None else self.window()
+        pop = getattr(self, "_pop", None)
+        if pop is None or not isValid(pop) or pop.parentWidget() is not content:
+            pop = self._pop = CopyPop(content)
+        pop.pop(global_pos.x(), global_pos.y())
+
+
+INFO_COLUMN = 180
 
 
 class ActionRow(Row):
@@ -2928,14 +2993,30 @@ class ActionRow(Row):
             self.sub.setContentsMargins(0, 3, 0, 0)
             self.sub.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self.sub.setContentsMargins(0, 0, 0, 0)
-            self.text_col.setSpacing(0)
-            self.sub.setContentsMargins(0, 3, 0, 6)
+            self.text_col.setSpacing(2)
+            self.sub.setContentsMargins(0, 0, 0, 0)
         self.sub.setText(f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else ""))
         self.sub.show()
+        self.sub.ensurePolished()
+        self.sub.setFixedWidth(max(INFO_COLUMN, self.sub.sizeHint().width() + 12))
         if url:
             if self.source is None:
                 self.source = SourceLink()
-                self.text_col.addWidget(self.source)
+                # one line under the name: version and size, then the URL
+                line = QHBoxLayout()
+                line.setSpacing(0)
+                self.text_col.removeWidget(self.sub)
+                line.addWidget(self.sub)
+                line.addWidget(self.source)
+                hint = QLabel("")
+                hint.setObjectName("muted")
+                hint.ensurePolished()
+                hint.setMinimumWidth(QFontMetrics(hint.font()).horizontalAdvance("Click to copy") + 10)
+                hint.setContentsMargins(10, 0, 0, 0)
+                self.source.hovered.connect(lambda on, h=hint: h.setText("Click to copy" if on else ""))
+                line.addWidget(hint, 1)
+                self.text_col.addLayout(line)
+                self.text_col.setContentsMargins(0, 0, 16, 0)  # give the URL the row's spare width
             self.source.set_url(url)
 
     def click(self, i):
