@@ -1948,6 +1948,9 @@ class PathChip(QWidget):
     def shorten(self, fm, room):
         return fm.elidedText(self.path, Qt.ElideMiddle, room)
 
+    def box_width(self, text_w):
+        return min(self.width(), self.PAD * 2 + text_w)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
@@ -1962,7 +1965,7 @@ class PathChip(QWidget):
         else:
             text = self.shorten(fm, max(room, 0))
         tw = fm.horizontalAdvance(text)
-        box_w = min(self.width(), self.PAD * 2 + tw)
+        box_w = self.box_width(tw)
         r = device_snap(self, QRectF(0, 0, box_w, self.height()))
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + HOVER_WASH * h)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + HOVER_WASH * h)), 1.0 / self.devicePixelRatioF()))
@@ -2898,36 +2901,30 @@ class SourceLink(PathChip):
     """The download URL in the same chip as the folder paths. Clicking it copies the URL and the 'Copied' bubble
     pops up. The chip brightens slightly on hover; its text stays the same colour."""
     TEXT_LIFT = 0
-    hovered = Signal(bool)
+    MAX_W = 300
 
     def __init__(self):
         super().__init__("")
         self.url = ""
+        self.setMaximumWidth(self.MAX_W)
 
     def set_url(self, url):
         self.url = self.path = url
         self.updateGeometry()
         self.update()
 
+    def natural_width(self):
+        return self.MAX_W  # every chip is the same size, however long its URL is
+
+    def box_width(self, text_w):
+        return self.width()
+
     def shorten(self, fm, room):
-        """The whole URL if it fits, else site/…/file name, so both ends stay readable."""
-        if fm.horizontalAdvance(self.url) <= room:
-            return self.url
+        """Every chip reads the same way: site/…/file name, using the site's main name (mozilla.net)."""
         parts = urlsplit(self.url)
-        name = parts.path.rsplit("/", 1)[-1]
-        head = f"{parts.scheme}://{parts.netloc}/…/"
-        left = room - fm.horizontalAdvance(head)
-        if parts.netloc and name and left >= 90:
-            return head + fm.elidedText(name, Qt.ElideMiddle, left)
-        return fm.elidedText(self.url, Qt.ElideMiddle, room)
-
-    def enterEvent(self, e):
-        super().enterEvent(e)
-        self.hovered.emit(True)
-
-    def leaveEvent(self, e):
-        super().leaveEvent(e)
-        self.hovered.emit(False)
+        site = ".".join(parts.netloc.split(".")[-2:]) + "/…/"
+        name = parts.path.rsplit("/", 1)[-1].replace("%20", " ")
+        return site + fm.elidedText(name, Qt.ElideMiddle, max(0, room - fm.horizontalAdvance(site)))
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
@@ -3008,13 +3005,7 @@ class ActionRow(Row):
                 self.text_col.removeWidget(self.sub)
                 line.addWidget(self.sub)
                 line.addWidget(self.source)
-                hint = QLabel("")
-                hint.setObjectName("muted")
-                hint.ensurePolished()
-                hint.setMinimumWidth(QFontMetrics(hint.font()).horizontalAdvance("Click to copy") + 10)
-                hint.setContentsMargins(10, 0, 0, 0)
-                self.source.hovered.connect(lambda on, h=hint: h.setText("Click to copy" if on else ""))
-                line.addWidget(hint, 1)
+                line.addStretch(1)
                 self.text_col.addLayout(line)
                 self.text_col.setContentsMargins(0, 0, 16, 0)  # give the URL the row's spare width
             self.source.set_url(url)
