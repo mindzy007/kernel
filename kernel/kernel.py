@@ -2802,10 +2802,10 @@ class RunRow(Row):
 
 
 class SourceLink(QWidget):
-    """The download's site, as plain text after the version and size. Hovering it shows 'Click to copy link' and
-    clicking copies the full URL. The text keeps the same colour throughout."""
-    SEP, HINT, DONE = "  ·  ", "Click to copy link", "Copied"
-    H, HINT_GAP = 18, 12
+    """The download's site in a small chip like the folder-path chips, at most CHIP_MAX wide. Hovering it shows
+    'Click to copy link' and clicking copies the full URL. Nothing changes colour on hover."""
+    HINT, DONE = "Click to copy link", "Copied"
+    CHIP_MAX, H, PAD, HINT_GAP = 100, 30, 10, 12
 
     def __init__(self):
         super().__init__()
@@ -2821,7 +2821,8 @@ class SourceLink(QWidget):
 
     def set_url(self, url):
         self.url = url
-        self.host = urlsplit(url).netloc.removeprefix("www.")
+        # just the site's main name (mozilla.net, not download-installer.cdn.mozilla.net) so it fits the chip
+        self.host = ".".join(urlsplit(url).netloc.split(".")[-2:])
         self.update()
 
     def sizeHint(self):
@@ -2831,21 +2832,27 @@ class SourceLink(QWidget):
         return QSize(0, self.H)
 
     def link_rect(self):
-        """The clickable area: only the site name."""
+        """The chip, which is also the clickable area."""
         self.ensurePolished()
-        fm = QFontMetrics(self.font())
-        return QRectF(fm.horizontalAdvance(self.SEP), 0, fm.horizontalAdvance(self.host), self.H)
+        text_w = QFontMetrics(self.font()).horizontalAdvance(self.host)
+        return QRectF(0, 0, min(self.CHIP_MAX, self.PAD * 2 + text_w + 2), self.H)
 
     def paintEvent(self, _):
-        link = self.link_rect()
+        chip = self.link_rect()
+        fm = QFontMetrics(self.font())
         p = QPainter(self)
-        p.setRenderHint(QPainter.TextAntialiasing)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setBrush(QColor(255, 255, 255, 14))
+        p.setPen(QPen(QColor(255, 255, 255, 14), 1.0 / self.devicePixelRatioF()))
+        p.drawRoundedRect(device_snap(self, chip), 8, 8)
         p.setFont(self.font())
-        p.setPen(QColor(MUTED))
-        p.drawText(QRectF(0, 0, self.width(), self.H), Qt.AlignLeft | Qt.AlignVCenter, self.SEP + self.host)
+        p.setPen(QColor(138, 138, 138))
+        room = int(chip.width()) - self.PAD * 2
+        p.drawText(chip.adjusted(self.PAD, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter,
+                   fm.elidedText(self.host, Qt.ElideRight, room))
         if self._copied or self._inside:
             p.setPen(QColor("#7ee0a0") if self._copied else QColor(MUTED))
-            p.drawText(QRectF(link.right() + self.HINT_GAP, 0, self.width(), self.H), Qt.AlignLeft | Qt.AlignVCenter,
+            p.drawText(QRectF(chip.right() + self.HINT_GAP, 0, self.width(), self.H), Qt.AlignLeft | Qt.AlignVCenter,
                        self.DONE if self._copied else self.HINT)
 
     def _set_inside(self, inside):
@@ -2921,20 +2928,14 @@ class ActionRow(Row):
             self.sub.setContentsMargins(0, 3, 0, 0)
             self.sub.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self.sub.setContentsMargins(0, 0, 0, 0)
-            self.sub.setFixedHeight(SourceLink.H)
-            self.text_col.setSpacing(3)
+            self.text_col.setSpacing(0)
+            self.sub.setContentsMargins(0, 3, 0, 6)
         self.sub.setText(f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else ""))
         self.sub.show()
         if url:
             if self.source is None:
                 self.source = SourceLink()
-                # one line under the name: version, size, then the site
-                line = QHBoxLayout()
-                line.setSpacing(0)
-                self.text_col.removeWidget(self.sub)
-                line.addWidget(self.sub)
-                line.addWidget(self.source, 1)
-                self.text_col.addLayout(line)
+                self.text_col.addWidget(self.source)
             self.source.set_url(url)
 
     def click(self, i):
