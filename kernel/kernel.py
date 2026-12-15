@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
     Property, QAbstractAnimation, QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPointF, QVariantAnimation,
@@ -613,7 +614,6 @@ class Config:
         self.cpu_temp_mode = "average"
         self.caption_style = "windows"
         self.ui_scale = 1.0
-        self.kernel_installs = {}
         self.nvidia_displays = {}
         self.legacy_display = None
         self.win_size = None
@@ -639,11 +639,6 @@ class Config:
             self.cpu_temp_mode = d["cpu_temp_mode"]
         if d.get("caption_style") in ("windows", "mac"):
             self.caption_style = d["caption_style"]
-        if isinstance(d.get("kernel_installs"), dict):
-            for pkg, rec in d["kernel_installs"].items():
-                if (isinstance(pkg, str) and isinstance(rec, dict) and isinstance(rec.get("name"), str)
-                        and isinstance(rec.get("display"), list)):
-                    self.kernel_installs[pkg] = {"name": rec["name"], "display": [x for x in rec["display"] if isinstance(x, str)]}
         if isinstance(d.get("ui_scale"), (int, float)) and not isinstance(d["ui_scale"], bool) and 0.75 <= d["ui_scale"] <= 2.0:
             self.ui_scale = float(d["ui_scale"])
         gamma_ok = lambda g: type(g) is int and 40 <= g <= 280
@@ -673,7 +668,6 @@ class Config:
                            "smooth_scroll": self.smooth_scroll,
                            "cpu_temp_mode": self.cpu_temp_mode,
                            "ui_scale": self.ui_scale,
-                           "kernel_installs": self.kernel_installs,
                            "caption_style": self.caption_style,
                            "nvidia_displays": self.nvidia_displays,
                            "bug_times": self.bug_times,
@@ -1754,24 +1748,32 @@ class SpecRow(HoverFrame):
         self.hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         for w in (self.name, self.value, self.hint):
             w.setAttribute(Qt.WA_TransparentForMouseEvents)
-        lay.addWidget(self.name, 0, Qt.AlignVCenter)
+        lay.addWidget(self.name, 0, Qt.AlignTop)
         lay.addWidget(self.value, 1, Qt.AlignTop)
         self.lay = lay
         self.has_button = button is not None
-        self.align_value(value)
         if button is not None:
             lay.addWidget(button, 0, Qt.AlignVCenter)
         if copyable:
-            lay.addWidget(self.hint, 0, Qt.AlignVCenter)
+            lay.addWidget(self.hint, 0, Qt.AlignTop)
         else:
             self.hint.hide()
+        self.align_value(value)
 
     def align_value(self, text):
-        """In a row with a button, a one-line value is centred next to the label and button; a value with extra
-        lines (like an available update and its details) starts at the top."""
-        if self.has_button:
-            one_line = "<br>" not in text and "\n" not in text
-            self.lay.setAlignment(self.value, Qt.AlignVCenter if one_line else Qt.AlignTop)
+        """The label and hint sit at the top, on the value's first line. The one exception is a one-line value in a
+        row with a button, where everything is centred against the taller button."""
+        centred = self.has_button and "<br>" not in text and "\n" not in text
+        side = Qt.AlignVCenter if centred else Qt.AlignTop
+        self.lay.setAlignment(self.name, side)
+        self.lay.setAlignment(self.value, side)
+        # the smaller 13px text is nudged down so its baseline matches the 15px value
+        big, small = QFont(self.value.font()), QFont(self.name.font())
+        big.setPixelSize(15)
+        small.setPixelSize(13)
+        drop = 0 if centred else max(0, QFontMetrics(big).ascent() - QFontMetrics(small).ascent())
+        for w in (self.name, self.hint):
+            w.setContentsMargins(0, drop, 0, 0)
 
     def set_value(self, text, copy_text=None):
         self.value.setText(text)
@@ -2799,220 +2801,79 @@ class RunRow(Row):
         self.b.setEnabled(not active)
 
 
-class CopyPop(QWidget):
-    """A tiny frosted-glass 'Copied' bubble that rises in at the click, stays pinned to that spot on the page (it
-    is a child of the page content, so it scrolls away with it) and fades out."""
-    HOLD_MS, H, RISE = 1300, 28, 6
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        f = QFont(self.font())
-        f.setPixelSize(12)
-        f.setWeight(QFont.Medium)
-        self.setFont(f)
-        self.text = "Copied"
-        self.o = 0.0
-        self.blur = None
-        self.base = QPoint()
-        self.src = QPoint()
-        self.setFixedSize(QFontMetrics(f).horizontalAdvance(self.text) + 26, self.H)
-        self.anim = QVariantAnimation(self)
-        self.anim.setDuration(self.HOLD_MS)
-        self.anim.setStartValue(0.0)
-        self.anim.setEndValue(1.0)
-        self.anim.setEasingCurve(QEasingCurve.Linear)
-        self.anim.valueChanged.connect(self._step)
-        self.anim.finished.connect(self.hide)
-        self.hide()
-
-    def _step(self, v):
-        v = float(v)
-        if v < 0.12:
-            u = v / 0.12
-            self.o = 1 - (1 - u) ** 3
-        elif v < 0.78:
-            self.o = 1.0
-        else:
-            u = (v - 0.78) / 0.22
-            self.o = 1 - u * u
-        rise = self.RISE * (1 - self.o) if v < 0.5 else 0
-        self.move(self.base.x(), self.base.y() + int(rise))
-        self.update()
-
-    def pop(self, gx, gy):
-        """Show the bubble just above the screen point (gx, gy), or just below it when there is no room above.
-        It lives in the page content, so it stays on the spot that was clicked as the page scrolls."""
-        win, content = self.window(), self.parentWidget()
-        self.anim.stop()
-        self.hide()
-        self.blur = blurred(win.grab(), radius=16)
-        w, h = self.width(), self.height()
-        at = content.mapFromGlobal(QPoint(gx, gy))
-        x = max(8, min(at.x() - w // 2, content.width() - w - 8))
-        y = at.y() - h - 14
-        if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
-            y = at.y() + 18
-        self.base = QPoint(x, y)
-        self.src = win.mapFromGlobal(content.mapToGlobal(self.base))
-        self.o = 0.0
-        self.move(x, y + self.RISE)
-        self.raise_()
-        self.show()
-        self.anim.start()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
-        p.setOpacity(max(0.0, min(1.0, self.o)))
-        hair = 1.0 / self.devicePixelRatioF()
-        line = device_snap(self, QRectF(self.rect()))
-        path = QPainterPath()
-        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10, 10)
-        edge = QPainterPath()
-        edge.addRoundedRect(line, 10, 10)
-        p.setClipPath(path)
-        p.fillPath(path, QColor(13, 13, 13))
-        if self.blur is not None:
-            win = self.window()
-            k = self.blur.width() / max(win.width(), 1)
-            o = self.src
-            p.drawPixmap(QRectF(self.rect()), self.blur,
-                         QRectF(o.x() * k, o.y() * k, self.width() * k, self.height() * k))
-            p.fillPath(path, QColor(13, 13, 13, 115))
-        p.setClipping(False)
-        p.setPen(QPen(QColor(255, 255, 255, 26), hair))
-        p.drawPath(edge)
-        p.setPen(QColor(235, 235, 235))
-        p.setFont(self.font())
-        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
-
-
 class SourceLink(QWidget):
-    """'Source:' and the URL in a small chip with a copy icon, like the folder-path chips. Clicking it copies the URL
-    and a small 'Copied' bubble pops up beside it. The text keeps its normal size; the line is capped at MAX_SHARE of the
-    available width and a longer URL is shortened in the middle, so both the site and the file name stay visible."""
-    PREFIX = "Source:"
-    MAX_SHARE = 0.85
-    H, PAD, GAP, ARROW, TOP = 30, 10, 6, 8, 0
-    LINK = QColor(180, 140, 240)
-    LINK_HOVER = QColor(212, 186, 255)
+    """The download's site, as plain text after the version and size. Hovering it shows 'Click to copy link' and
+    clicking copies the full URL. The text keeps the same colour throughout."""
+    SEP, HINT, DONE = "  ·  ", "Click to copy link", "Copied"
+    H, HINT_GAP = 18, 12
 
     def __init__(self):
         super().__init__()
         self.url = ""
-        self._hover = 0.0
+        self.host = ""
         self._inside = False
+        self._copied = False
+        self._copy_id = 0
         self.setObjectName("muted")
-        self.setFixedHeight(self.H + self.TOP)
+        self.setFixedHeight(self.H)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setMouseTracking(True)
-        self.anim = QVariantAnimation(self)
-        self.anim.setDuration(160)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
-        self.anim.valueChanged.connect(self._set_hover)
-
-    def _set_hover(self, v):
-        self._hover = float(v)
-        self.update()
-
-    def _fade(self, end):
-        hover_go(self.anim, self._hover, end)
 
     def set_url(self, url):
         self.url = url
-        self.setToolTip(url)
+        self.host = urlsplit(url).netloc.removeprefix("www.")
         self.update()
 
     def sizeHint(self):
-        return QSize(0, self.H + self.TOP)
+        return QSize(0, self.H)
 
     def minimumSizeHint(self):
-        return QSize(0, self.H + self.TOP)
+        return QSize(0, self.H)
 
-    def fitted(self):
+    def link_rect(self):
+        """The clickable area: only the site name."""
         self.ensurePolished()
-        font = QFont(self.font())
-        fm = QFontMetrics(font)
-        prefix_w = fm.horizontalAdvance(self.PREFIX)
-        chrome = 2 * self.PAD + prefix_w + self.GAP + 6 + self.ARROW
-        shown = fm.elidedText(self.url, Qt.ElideMiddle, max(0, int(self.width() * self.MAX_SHARE) - chrome))
-        return font, fm, prefix_w, shown, fm.horizontalAdvance(shown)
-
-    def chip_rect(self):
-        _, _, prefix_w, _, text_w = self.fitted()
-        return QRectF(0, self.TOP, 2 * self.PAD + prefix_w + self.GAP + text_w + 6 + self.ARROW, self.H)
+        fm = QFontMetrics(self.font())
+        return QRectF(fm.horizontalAdvance(self.SEP), 0, fm.horizontalAdvance(self.host), self.H)
 
     def paintEvent(self, _):
-        font, fm, prefix_w, shown, text_w = self.fitted()
+        link = self.link_rect()
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setFont(font)
-        y = self.TOP + (self.H - fm.height()) // 2 + fm.ascent()
-        chip = self.chip_rect()
-        h = self._hover
-        hair = 1.0 / self.devicePixelRatioF()
-        line = device_snap(self, chip)
-        fill = QPainterPath()
-        fill.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 8, 8)
-        p.fillPath(fill, QColor(255, 255, 255, int(8 + HOVER_WASH * h)))
-        edge = QPainterPath()
-        edge.addRoundedRect(line, 8, 8)
-        p.setPen(QPen(QColor(255, 255, 255, int(14 + 14 * h)), hair))
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(edge)
-        g = int(122 + 30 * h)
-        p.setPen(QColor(g, g, g))
-        p.drawText(int(chip.left() + self.PAD), y, self.PREFIX)
-        a, c = self.LINK, self.LINK_HOVER
-        col = QColor(int(a.red() + (c.red() - a.red()) * h), int(a.green() + (c.green() - a.green()) * h),
-                     int(a.blue() + (c.blue() - a.blue()) * h))
-        p.setPen(col)
-        tx = chip.left() + self.PAD + prefix_w + self.GAP
-        p.drawText(int(tx), y, shown)
-        ix = tx + text_w + 6
-        cy = self.TOP + self.H / 2.0
-        p.setPen(QPen(col, 1.3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(Qt.NoBrush)
-        back = QPainterPath()
-        back.moveTo(ix + 6.7, cy - 1.9)
-        back.lineTo(ix + 6.7, cy - 3.0)
-        back.quadTo(ix + 6.7, cy - 4.1, ix + 5.6, cy - 4.1)
-        back.lineTo(ix + 1.8, cy - 4.1)
-        back.quadTo(ix + 0.7, cy - 4.1, ix + 0.7, cy - 3.0)
-        back.lineTo(ix + 0.7, cy + 0.8)
-        back.quadTo(ix + 0.7, cy + 1.9, ix + 1.8, cy + 1.9)
-        back.lineTo(ix + 2.6, cy + 1.9)
-        p.drawPath(back)
-        p.drawRoundedRect(QRectF(ix + 2.6, cy - 1.9, 6.0, 6.0), 1.5, 1.5)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        p.setFont(self.font())
+        p.setPen(QColor(MUTED))
+        p.drawText(QRectF(0, 0, self.width(), self.H), Qt.AlignLeft | Qt.AlignVCenter, self.SEP + self.host)
+        if self._copied or self._inside:
+            p.setPen(QColor("#7ee0a0") if self._copied else QColor(MUTED))
+            p.drawText(QRectF(link.right() + self.HINT_GAP, 0, self.width(), self.H), Qt.AlignLeft | Qt.AlignVCenter,
+                       self.DONE if self._copied else self.HINT)
 
-    def mouseMoveEvent(self, e):
-        inside = bool(self.url) and self.chip_rect().contains(e.position())
+    def _set_inside(self, inside):
         if inside != self._inside:
             self._inside = inside
             self.setCursor(Qt.PointingHandCursor if inside else Qt.ArrowCursor)
-            self._fade(1.0 if inside else 0.0)
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        self._set_inside(bool(self.url) and self.link_rect().contains(e.position()))
 
     def leaveEvent(self, e):
-        if self._inside:
-            self._inside = False
-            self.setCursor(Qt.ArrowCursor)
-            self._fade(0.0)
+        self._set_inside(False)
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and self.url and self.chip_rect().contains(e.position()):
-            QApplication.clipboard().setText(self.url)
-            self.flash_copied(e.globalPosition().toPoint())
+        if e.button() != Qt.LeftButton or not self.url or not self.link_rect().contains(e.position()):
+            return super().mousePressEvent(e)
+        QApplication.clipboard().setText(self.url)
+        self._copied = True
+        self._copy_id += 1
+        copy_id = self._copy_id
+        self.update()
 
-    def flash_copied(self, global_pos):
-        host = self.parentWidget()
-        while host is not None and not isinstance(host, QScrollArea):
-            host = host.parentWidget()
-        content = host.widget() if host is not None else self.window()
-        pop = getattr(self, "_pop", None)
-        if pop is None or not isValid(pop) or pop.parentWidget() is not content:
-            pop = self._pop = CopyPop(content)
-        pop.pop(global_pos.x(), global_pos.y())
+        def restore():
+            if isValid(self) and self._copy_id == copy_id:
+                self._copied = False
+                self.update()
+        QTimer.singleShot(1200, restore)
 
 
 class ActionRow(Row):
@@ -3020,10 +2881,11 @@ class ActionRow(Row):
     label_ready = Signal(int, str, str)
 
     def __init__(self, title, subtitle, actions, kernel, key, domain=None):
-        super().__init__(title, subtitle, kernel.make_icon(key, domain, title))
+        icon = kernel.make_icon(key, domain, title)
+        super().__init__(title, subtitle, icon)
         self.label_ready.connect(self.set_action_label)
         self.text_col.setSpacing(1)
-        self.sub.setContentsMargins(0, 4, 0, 0)
+        self.sub.setContentsMargins(0, 3, 0, 0)
         self.sub_inline = False
         self.actions, self.kernel, self.key, self.domain = list(actions), kernel, key, domain
         self.jobs = [None] * len(actions)
@@ -3056,29 +2918,24 @@ class ActionRow(Row):
         if not self.sub_inline:
             self.sub_inline = True
             self.sub.setWordWrap(False)
-            self.sub.setContentsMargins(0, 4, 0, 0)
-            self.sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            self.text_col.setSpacing(0)
+            self.sub.setContentsMargins(0, 3, 0, 0)
+            self.sub.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self.sub.setContentsMargins(0, 0, 0, 0)
+            self.sub.setFixedHeight(SourceLink.H)
+            self.text_col.setSpacing(3)
         self.sub.setText(f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else ""))
         self.sub.show()
         if url:
             if self.source is None:
                 self.source = SourceLink()
-                self.text_col.addWidget(self.source)
-                self.even_info_gaps()
+                # one line under the name: version, size, then the site
+                line = QHBoxLayout()
+                line.setSpacing(0)
+                self.text_col.removeWidget(self.sub)
+                line.addWidget(self.sub)
+                line.addWidget(self.source, 1)
+                self.text_col.addLayout(line)
             self.source.set_url(url)
-
-    def even_info_gaps(self):
-        name_font = QFont(self.title_label.font())
-        name_font.setPixelSize(15)
-        name_font.setWeight(QFont.Medium)
-        sub_font = QFont(self.sub.font())
-        sub_font.setPixelSize(13)
-        name_fm, sub_fm = QFontMetricsF(name_font), QFontMetricsF(sub_font)
-        top = 4
-        above = name_fm.descent() + top + sub_fm.ascent() - sub_fm.capHeight()
-        bottom = max(0, round(above - sub_fm.descent()))
-        self.sub.setContentsMargins(0, top, 0, bottom)
 
     def click(self, i):
         job = self.jobs[i]
@@ -5929,6 +5786,7 @@ class Kernel(QWidget):
     updates_ready = Signal(object)
     drives_ready = Signal(list)
     uninstall_done = Signal(object, str)
+    app_removed = Signal(str)
     apps_sized = Signal(int, dict, bool)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
@@ -6910,6 +6768,7 @@ class Kernel(QWidget):
         self.apps_anim = self.apps_extra = self.apps_more = None
         self.drive_rows = {}
         self.uninstall_done.connect(self.on_uninstall_done)
+        self.app_removed.connect(self.on_app_removed)
         self.apps_sized.connect(self.on_apps_sized)
         self.drives_ready.connect(self.show_drives)
         self.show_drives(windows_drives())
@@ -6931,14 +6790,6 @@ class Kernel(QWidget):
         except OSError:
             pass
 
-    def kernel_record(self, app):
-        """(pkg id, record) when this installed app is one Kernel installed, else None."""
-        shown = apps.norm(app["name"])
-        for pkg, rec in self.cfg.kernel_installs.items():
-            if shown and shown in {apps.norm(d) for d in rec["display"]}:
-                return pkg, rec
-        return None
-
     def uninstall_app(self, app, btn):
         if app["uri"]:
             os.startfile(app["uri"])
@@ -6951,35 +6802,46 @@ class Kernel(QWidget):
                     btn.setText("Uninstall")
             QTimer.singleShot(3000, reset)
             return
-        owned = self.kernel_record(app)
-        if not owned:
-            btn.setText("Uninstall")
-            args, shell = uninstall_command(app)
-            subprocess.Popen(args, shell=shell)
-            return
         btn.setText("Uninstalling…")
         btn.setEnabled(False)
+        args, shell = uninstall_command(app)
+        try:
+            proc = subprocess.Popen(args, shell=shell)
+        except OSError:
+            btn.setText("Uninstall")
+            btn.setEnabled(True)
+            return
+        threading.Thread(target=self.watch_uninstall, args=(app, btn, proc), daemon=True).start()
 
-        def work():
-            pkg, rec = owned
+    def watch_uninstall(self, app, btn, proc):
+        key = apps.norm(app["name"])
+        started = time.time()
+        exited = None
+        while True:
+            time.sleep(1.5)
             try:
-                args, shell = uninstall_command(app)
-                subprocess.run(args, shell=shell)
-                shown = {apps.norm(d) for d in rec["display"]}
-                deadline = time.time() + 180
-                while time.time() < deadline:
-                    if not any(apps.norm(n) in shown for n in apps.uninstall_names()):
-                        break
-                    time.sleep(1.5)
-                else:
-                    self.uninstall_done.emit(btn, "Uninstall")
-                    return
-                self.cfg.kernel_installs.pop(pkg, None)
-                self.cfg.save()
-                self.uninstall_done.emit(btn, "Removed")
+                present = any(apps.norm(n) == key for n in apps.uninstall_names())
             except Exception:
-                self.uninstall_done.emit(btn, "Uninstall")
-        threading.Thread(target=work, daemon=True).start()
+                present = True
+            if not present:
+                self.app_removed.emit(app["name"])
+                return
+            now = time.time()
+            if proc.poll() is not None:
+                exited = exited or now
+                if now - exited > 90:
+                    break
+            elif now - started > 1800:
+                break
+        self.uninstall_done.emit(btn, "Uninstall")
+
+    def on_app_removed(self, name):
+        key = apps.norm(name)
+        for root in list(self.storage_apps):
+            self.storage_apps[root] = [a for a in self.storage_apps[root] if apps.norm(a["name"]) != key]
+        self.apps_flat = [a for items in self.storage_apps.values() for a in items]
+        self.apps_signature = tuple(sorted((a["name"], a["size"]) for a in self.apps_flat))
+        self.render_apps()
 
     def on_uninstall_done(self, btn, text):
         if not isValid(btn):
@@ -7261,31 +7123,7 @@ class Kernel(QWidget):
     def app_actions(self, pkg_id):
         def dl(job):
             return apps.download(pkg_id, self.cfg.download_dir, job)
-        return [("Download", "Download", "download", dl),
-                ("Install", "Installed", "install", lambda job: self.run_install(pkg_id, job))]
-
-    def run_install(self, pkg_id, job):
-        """Install, and remember exactly what this install added to Windows, so Uninstall can later remove all of it.
-        An app that was already on the PC is never recorded: Kernel only ever fully removes what Kernel installed."""
-        name = next((c[1] for c in apps.CATALOG if c[2] == pkg_id), pkg_id)
-        known = pkg_id in self.cfg.kernel_installs
-        try:
-            before = set(apps.uninstall_names())
-        except Exception:
-            before = set()
-        was_there = apps.is_present(name) and not known
-        ok = apps.install(pkg_id, job)
-        if ok and not was_there:
-            try:
-                added = sorted(set(apps.uninstall_names()) - before)
-            except Exception:
-                added = []
-            record = self.cfg.kernel_installs.get(pkg_id, {"name": name, "display": []})
-            record["display"] = sorted(set(record["display"]) | set(added))
-            if record["display"] or pkg_id in apps.NO_WINGET:
-                self.cfg.kernel_installs[pkg_id] = record
-                self.cfg.save()
-        return ok
+        return [("Download", "Download", "download", dl)]
 
     def detect_vcredists(self, row):
         """Background check: Repair when every runtime in apps.VCREDISTS is installed, otherwise Install."""

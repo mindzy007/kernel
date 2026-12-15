@@ -48,18 +48,6 @@ def safe_name(raw, fallback="installer"):
     return name or fallback
 
 
-def purge_old(path, days=1):
-    cutoff = time.time() - days * 86400
-    for root, _, files in os.walk(path):
-        for f in files:
-            full = os.path.join(root, f)
-            try:
-                if os.path.getmtime(full) < cutoff:
-                    os.remove(full)
-            except OSError:
-                pass
-
-
 def secure_dir(name):
     root = os.environ.get("ProgramFiles") or r"C:\Program Files"
     path = os.path.join(root, "Kernel", name)
@@ -737,75 +725,6 @@ def download(pkg_id, dest, job):
     return False
 
 
-def install(pkg_id, job):
-    info = None
-    if not (pkg_id in DIRECT or pkg_id in NO_WINGET or _resolve_latest(pkg_id)):
-        job.update(progress=-1, message="Looking up publisher download…")
-        info = show(pkg_id)
-        if not info.get("url"):
-            return _winget_interactive(pkg_id, job)
-    return install_direct(pkg_id, job, info)
-
-
-def _winget_interactive(pkg_id, job):
-    job.update(progress=-1, message="Starting…")
-    job.log(f"Installing {pkg_id}")
-    rc, text = winget(["install", "--id", pkg_id, "-e", "--interactive",
-                       "--accept-package-agreements"] + COMMON, job)
-    if job.cancelled:
-        return False
-    ok = _ok(rc, text)
-    job.done_msg, job.fail_msg = "Installed", f"Failed (exit {rc})"
-    return ok
-
-
-def _unpack_portable(pkg_id, job):
-    """A portable app shipped as a zip: extract it under Program Files\\Kernel\\apps and open its program."""
-    import zipfile
-    name = safe_name(pkg_id.split(".")[-1])
-    target = os.path.join(secure_dir("apps"), name)
-    job.update(progress=-1, message="Extracting…")
-    try:
-        os.makedirs(target, exist_ok=True)
-        with zipfile.ZipFile(job.path) as z:
-            z.extractall(target)
-    except (zipfile.BadZipFile, OSError):
-        job.fail_msg = "Could not extract the download"
-        return False
-    exes = [os.path.join(root, f) for root, _, files in os.walk(target) for f in files if f.lower().endswith(".exe")]
-    if not exes:
-        job.fail_msg = "The download has no program inside"
-        return False
-    exe = sorted(exes, key=lambda x: ("arm64" in x.lower(), len(x)))[0]
-    if getattr(job, "hash_ok", False):
-        job.log(f"   Verified {os.path.basename(exe)}: it came from a zip that matches the winget manifest hash")
-    elif not _verified(job, exe, False):
-        shutil.rmtree(target, ignore_errors=True)
-        return False
-    os.startfile(exe)
-    job.done_msg = "Extracted and opened"
-    job.log(f"   Extracted to {target}")
-    return True
-
-
-def install_direct(pkg_id, job, info=None):
-    job.update(progress=-1, message="Looking up publisher download…")
-    info = info or show(pkg_id)
-    if not info.get("url"):
-        job.fail_msg = "Could not reach the publisher"
-        return False
-    dest = secure_dir("installers")
-    purge_old(dest)
-    if not fetch_file(info["url"], dest, info.get("sha"), info.get("type") or "exe", job):
-        return False
-    if info.get("type") == "zip":
-        return _unpack_portable(pkg_id, job)
-    job.update(progress=-1, message="Launching installer…")
-    os.startfile(job.path)
-    job.done_msg = "Installer opened"
-    return True
-
-
 def norm(text):
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
 
@@ -829,33 +748,6 @@ def uninstall_names():
                 except OSError:
                     continue
     return names
-
-
-_DECORATION = re.compile(r"(x64|x86|64bit|32bit|enus|en|\d[\d.]*)*")
-
-
-def name_matches(display_name, catalog_name):
-    """True when a DisplayName is the catalog app itself: the same name, optionally followed by version or
-    architecture decoration ("Mozilla Firefox (x64 en-US)"). A different app that merely starts the same does not match."""
-    a, b = norm(display_name), norm(catalog_name)
-    return len(b) >= 3 and a.startswith(b) and bool(_DECORATION.fullmatch(a[len(b):]))
-
-
-def is_present(catalog_name):
-    try:
-        return any(name_matches(n, catalog_name) for n in uninstall_names())
-    except Exception:
-        return False
-
-
-_ALIASES = {"Microsoft.VisualStudioCode": {"code"}, "Valve.Steam": {"steam"}}
-
-
-def _is_link(path):
-    try:
-        return os.path.islink(path) or bool(os.lstat(path).st_file_attributes & 0x400)
-    except (OSError, AttributeError):
-        return False
 
 
 def _inside(path, roots):
