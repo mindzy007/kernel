@@ -2901,7 +2901,7 @@ class CopyPop(QWidget):
 class SourceLink(PathChip):
     """The download URL in the same chip as the folder paths. Clicking it copies the URL and the 'Copied' bubble
     pops up. The chip brightens slightly on hover; its text stays the same colour. Its width is set by its
-    SourceLine (a share of the row), and as much of the URL as fits is shown."""
+    SourceLine (a share of the row), and the URL is shown from its start as far as it fits."""
     TEXT_LIFT = 0
 
     def __init__(self):
@@ -2919,28 +2919,8 @@ class SourceLink(PathChip):
         return self.width()
 
     def shorten(self, fm, room):
-        """The whole URL if it fits. Otherwise the middle of the path is replaced by '…' and as much as possible
-        is kept on both sides, always ending with the file name:
-        https://github.com/zen-browser/…/1.25.1b/zen.installer.exe"""
-        if fm.horizontalAdvance(self.url) <= room:
-            return self.url
-        parts = urlsplit(self.url)
-        root = f"{parts.scheme}://{parts.netloc}"
-        segs = [x for x in parts.path.split("/") if x]
-        best, best_w = None, -1
-        for tail in range(1, len(segs) + 1):
-            for head in range(0, len(segs) - tail + 1):
-                text = root + "/" + "".join(x + "/" for x in segs[:head]) + "…/" + "/".join(segs[-tail:])
-                w = fm.horizontalAdvance(text)
-                if w <= room and w >= best_w:
-                    best, best_w = text, w
-        if best:
-            return best
-        lead = root + "/…/"
-        left = room - fm.horizontalAdvance(lead)
-        if segs and left >= 60:
-            return lead + fm.elidedText(segs[-1], Qt.ElideMiddle, left)
-        return fm.elidedText(self.url, Qt.ElideMiddle, room)
+        """The URL from its start, as many characters as fit, with '…' where it is cut off."""
+        return fm.elidedText(self.url, Qt.ElideRight, room)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
@@ -2959,7 +2939,7 @@ class SourceLink(PathChip):
 
 
 INFO_COLUMN = 180   # least width of the version-and-size column
-SOURCE_WIDTH = 0.5  # the URL chip is this share of the row's width
+SOURCE_WIDTH = 0.3  # the URL chip is this share of the row's width
 
 
 class SourceLine(QWidget):
