@@ -344,13 +344,19 @@ def usable_dir(path):
     return not (here == windir or here.startswith(windir + os.sep))
 
 
+def version_root(path):
+    if re.match(r"app-[\d.]+$", os.path.basename(path), re.I) and usable_dir(os.path.dirname(path)):
+        return os.path.dirname(path)
+    return path
+
+
 def guess_location(name, publisher, install, icon, command):
     install = install.strip().strip('"')
     if usable_dir(install):
-        return install
+        return version_root(install)
     icon_path = icon.split(",")[0].strip().strip('"')
     if icon_path and usable_dir(os.path.dirname(icon_path)):
-        return os.path.dirname(icon_path)
+        return version_root(os.path.dirname(icon_path))
     m = re.match(r'\s*"([^"]+\.exe)"', command, re.I) or re.match(r"\s*([A-Za-z]:\\[^\"]*?\.exe)", command, re.I)
     if m and usable_dir(os.path.dirname(m.group(1))):
         return os.path.dirname(m.group(1))
@@ -6942,7 +6948,7 @@ class Kernel(QWidget):
                     btn.setText("Uninstall")
             QTimer.singleShot(3000, reset)
             return
-        btn.setText("Uninstalling…")
+        btn.setText("Uninstall")
         btn.setEnabled(False)
         args, shell = uninstall_command(app)
         try:
@@ -7006,6 +7012,8 @@ class Kernel(QWidget):
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
             row.chip = link
         row.add_badge(PillLabel(kind, (160, 160, 166), (190, 190, 196)))
+        row.title_label.setMinimumWidth(60)
+        row.text_col.setContentsMargins(0, 0, 0, 0)
         row.title_row.setContentsMargins(0, 0, 0, 0)
         row.sub.setContentsMargins(0, 0, 0, 0)
         row.sub.setIndent(0)
@@ -7208,13 +7216,13 @@ class Kernel(QWidget):
     def load_apps(self, gen, roots):
         found = collect_apps()
         known = [a for a in found if a["size"] >= APP_MIN_SIZE]
-        pending = [a for a in found if a["size"] <= 0]
+        pending = [a for a in found if a["size"] < APP_MIN_SIZE]
         self.apps_sized.emit(gen, group_apps(roots, known), not pending)
         measured = []
         for app in pending:
             if gen != self.apps_gen:
                 return
-            size = folder_size(app["location"])
+            size = max(app["size"], folder_size(app["location"]))
             if size >= APP_MIN_SIZE:
                 measured.append({**app, "size": size})
         everything = known + measured
