@@ -2904,9 +2904,14 @@ class SourceLink(PathChip):
     SourceLine (a share of the row), and the URL is shown from its start as far as it fits."""
     TEXT_LIFT = 0
 
+    LABEL = "Direct Source:"
+    LABEL_GAP = 6
+
     def __init__(self):
         super().__init__("")
         self.url = ""
+        self.label = self.LABEL
+        self.label_w = QFontMetrics(self.bold).horizontalAdvance(self.label)
 
     def set_url(self, url):
         self.url = self.path = url
@@ -2921,6 +2926,30 @@ class SourceLink(PathChip):
     def shorten(self, fm, room):
         """The URL from its start, as many characters as fit, with '…' where it is cut off."""
         return fm.elidedText(self.url, Qt.ElideRight, room)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        h = self._hover
+        p.setOpacity(1.0 - self._dim)
+        fm = self.fm
+        r = device_snap(self, QRectF(0, 0, self.width(), self.height()))
+        p.setBrush(QColor(255, 255, 255, int(self.fill_a + HOVER_WASH * h)))
+        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + HOVER_WASH * h)), 1.0 / self.devicePixelRatioF()))
+        p.drawRoundedRect(r, 8, 8)
+        baseline = (self.height() - fm.height()) // 2 + fm.ascent()
+        p.setFont(self.bold)
+        p.setPen(QColor(176, 176, 176))
+        p.drawText(int(self.PAD), baseline, self.label)
+        x = self.PAD + self.label_w + self.LABEL_GAP
+        room = self.width() - x - (self.PAD - 3)
+        if room > 20:
+            text = self.url
+            if fm.horizontalAdvance(text) > room + 2:
+                text = self.shorten(fm, room)
+            p.setFont(self.font())
+            p.setPen(QColor(138, 138, 138))
+            p.drawText(int(x), baseline, text)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
@@ -2939,7 +2968,7 @@ class SourceLink(PathChip):
 
 
 INFO_COLUMN = 180   # least width of the version-and-size column
-SOURCE_WIDTH = 0.3  # the URL chip is this share of the row's width
+SOURCE_WIDTH = 0.35  # the URL chip is this share of the row's width
 
 
 class SourceLine(QWidget):
