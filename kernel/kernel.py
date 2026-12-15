@@ -2974,7 +2974,7 @@ class SourceLink(PathChip):
 
 
 INFO_COLUMN = 180   # least width of the version-and-size column
-SOURCE_WIDTH = 0.35  # the URL chip is this share of the row's width
+SOURCE_WIDTH = 0.45  # the URL chip is this share of the row's width
 
 
 class SourceLine(QWidget):
@@ -7012,6 +7012,7 @@ class Kernel(QWidget):
             row.text_col.addWidget(link, 0, Qt.AlignLeft)
             row.chip = link
         row.add_badge(PillLabel(kind, (160, 160, 166), (190, 190, 196)))
+        row.title_label.setWordWrap(False)
         row.title_label.setMinimumWidth(60)
         row.text_col.setContentsMargins(0, 0, 0, 0)
         row.title_row.setContentsMargins(0, 0, 0, 0)
