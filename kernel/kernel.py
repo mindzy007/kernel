@@ -1,4 +1,5 @@
 """kernel - Windows 11 debloat & optimize tool. Build with build-installer.bat or build-portable.bat."""
+import weakref
 import ctypes
 from ctypes import wintypes
 import html
@@ -2899,32 +2900,47 @@ class CopyPop(QWidget):
 
 class SourceLink(PathChip):
     """The download URL in the same chip as the folder paths. Clicking it copies the URL and the 'Copied' bubble
-    pops up. The chip brightens slightly on hover; its text stays the same colour."""
+    pops up. The chip brightens slightly on hover; its text stays the same colour. Its width is set by its
+    SourceLine (a share of the row), and as much of the URL as fits is shown."""
     TEXT_LIFT = 0
-    MAX_W = 300
 
     def __init__(self):
         super().__init__("")
         self.url = ""
-        self.setMaximumWidth(self.MAX_W)
 
     def set_url(self, url):
         self.url = self.path = url
-        self.updateGeometry()
         self.update()
 
     def natural_width(self):
-        return self.MAX_W  # every chip is the same size, however long its URL is
+        return 300  # only a starting size: the SourceLine sets the real width
 
     def box_width(self, text_w):
         return self.width()
 
     def shorten(self, fm, room):
-        """Every chip reads the same way: site/…/file name, using the site's main name (mozilla.net)."""
+        """The whole URL if it fits. Otherwise the middle of the path is replaced by '…' and as much as possible
+        is kept on both sides, always ending with the file name:
+        https://github.com/zen-browser/…/1.25.1b/zen.installer.exe"""
+        if fm.horizontalAdvance(self.url) <= room:
+            return self.url
         parts = urlsplit(self.url)
-        site = ".".join(parts.netloc.split(".")[-2:]) + "/…/"
-        name = parts.path.rsplit("/", 1)[-1].replace("%20", " ")
-        return site + fm.elidedText(name, Qt.ElideMiddle, max(0, room - fm.horizontalAdvance(site)))
+        root = f"{parts.scheme}://{parts.netloc}"
+        segs = [x for x in parts.path.split("/") if x]
+        best, best_w = None, -1
+        for tail in range(1, len(segs) + 1):
+            for head in range(0, len(segs) - tail + 1):
+                text = root + "/" + "".join(x + "/" for x in segs[:head]) + "…/" + "/".join(segs[-tail:])
+                w = fm.horizontalAdvance(text)
+                if w <= room and w >= best_w:
+                    best, best_w = text, w
+        if best:
+            return best
+        lead = root + "/…/"
+        left = room - fm.horizontalAdvance(lead)
+        if segs and left >= 60:
+            return lead + fm.elidedText(segs[-1], Qt.ElideMiddle, left)
+        return fm.elidedText(self.url, Qt.ElideMiddle, room)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
@@ -2942,12 +2958,56 @@ class SourceLink(PathChip):
         pop.pop(global_pos.x(), global_pos.y())
 
 
-INFO_COLUMN = 180
+INFO_COLUMN = 180   # least width of the version-and-size column
+SOURCE_WIDTH = 0.5  # the URL chip is this share of the row's width
+
+
+class SourceLine(QWidget):
+    """Version and size on the left, the URL chip next to them. The two are placed here directly instead of by a
+    layout, so the chip starts at the same x and has the same width in every row, and nothing moves on hover."""
+
+    def __init__(self, sub, chip, row):
+        super().__init__()
+        self.sub, self.chip, self.row = sub, chip, row
+        sub.setParent(self)
+        chip.setParent(self)
+        sub.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        sub.show()
+        chip.show()
+        self.setFixedHeight(SourceLink.H)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        ActionRow.lines.add(self)
+
+    def sizeHint(self):
+        return QSize(0, SourceLink.H)
+
+    def minimumSizeHint(self):
+        return QSize(0, SourceLink.H)
+
+    def relayout(self):
+        h, info = SourceLink.H, ActionRow.info_w
+        self.sub.setGeometry(0, 0, info, h)
+        room = max(0, self.width() - info)
+        self.chip.setGeometry(info, 0, min(int(self.row.width() * SOURCE_WIDTH), room), h)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.relayout()
 
 
 class ActionRow(Row):
     """actions: (label, done label, kind, fn(job) -> bool). A running action's button turns into Cancel."""
     label_ready = Signal(int, str, str)
+    lines = weakref.WeakSet()   # every SourceLine, so they can all share one version-and-size column
+    info_w = INFO_COLUMN
+
+    @classmethod
+    def grow_info(cls, width):
+        if width > cls.info_w:
+            cls.info_w = width
+            for line in list(cls.lines):
+                if isValid(line):
+                    line.relayout()
 
     def __init__(self, title, subtitle, actions, kernel, key, domain=None):
         icon = kernel.make_icon(key, domain, title)
@@ -2987,28 +3047,26 @@ class ActionRow(Row):
         if not self.sub_inline:
             self.sub_inline = True
             self.sub.setWordWrap(False)
-            self.sub.setContentsMargins(0, 3, 0, 0)
-            self.sub.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self.sub.setContentsMargins(0, 0, 0, 0)
+            self.sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             self.text_col.setSpacing(2)
-            self.sub.setContentsMargins(0, 0, 0, 0)
-        self.sub.setText(f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else ""))
+        text = f"v{version.lstrip('vV')}" + (f"  ·  {apps.human(size)}" if size else "")
+        self.sub.setText(text)
         self.sub.show()
-        self.sub.ensurePolished()
-        self.sub.setFixedWidth(max(INFO_COLUMN, self.sub.sizeHint().width() + 12))
-        if url:
-            if self.source is None:
-                self.source = SourceLink()
-                # one line under the name: version and size, then the URL
-                line = QHBoxLayout()
-                line.setSpacing(0)
-                self.text_col.removeWidget(self.sub)
-                line.addWidget(self.sub)
-                line.addWidget(self.source)
-                line.addStretch(1)
-                self.text_col.addLayout(line)
-                self.text_col.setContentsMargins(0, 0, 16, 0)  # give the URL the row's spare width
-            self.source.set_url(url)
+        if not url:
+            return
+        if self.source is None:
+            self.source = SourceLink()
+            self.line = SourceLine(self.sub, self.source, self)
+            self.text_col.removeWidget(self.sub)
+            self.text_col.addWidget(self.line)
+            self.text_col.setContentsMargins(0, 0, 16, 0)  # give the URL the row's spare width
+        self.source.set_url(url)
+        # the shared column is as wide as the longest version-and-size text, measured at the label's real size
+        f = QFont(self.sub.font())
+        f.setPixelSize(13)
+        ActionRow.grow_info(QFontMetrics(f).horizontalAdvance(text) + 24)
+        self.line.relayout()
 
     def click(self, i):
         job = self.jobs[i]
