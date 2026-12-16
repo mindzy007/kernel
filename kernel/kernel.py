@@ -6630,7 +6630,7 @@ class Kernel(QWidget):
         clear.clicked.connect(self.clear_finished)
         head.addWidget(clear)
         pl.addLayout(head)
-        self.dl_hint = FlatLabel("No downloads yet. Anything you download or install shows up here.", 15)
+        self.dl_hint = FlatLabel("No downloads yet. Anything you download or install shows up here.", 13)
         self.dl_hint.setContentsMargins(0, 4, 18, 0)
         pl.addWidget(self.dl_hint)
         scroll = QScrollArea()
