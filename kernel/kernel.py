@@ -1,5 +1,6 @@
 """kernel - Windows 11 debloat & optimize tool. Build with build-installer.bat or build-portable.bat."""
 import weakref
+import base64
 import ctypes
 from ctypes import wintypes
 import html
@@ -104,70 +105,53 @@ GLYPH = {"storage": "\uEDA2", "tweaks": "\uE9E9", "apps": "\uF0E2", "gaming": "\
 NAV_ICON_NAMES = {GLYPH[k]: k for k in ("storage", "tweaks", "apps", "gaming", "specs", "activity", "settings")}
 
 
+NAV_FILLED = {
+    "settings": ["M20.1 9.22006C18.29 9.22006 17.55 7.94006 18.45 6.37006C18.97 5.46006 18.66 4.30006 17.75 3.78006L16.02 2.79006C15.23 2.32006 14.21 2.60006 13.74 3.39006L13.63 3.58006C12.73 5.15006 11.25 5.15006 10.34 3.58006L10.23 3.39006C9.78 2.60006 8.76 2.32006 7.97 2.79006L6.24 3.78006C5.33 4.30006 5.02 5.47006 5.54 6.38006C6.45 7.94006 5.71 9.22006 3.9 9.22006C2.86 9.22006 2 10.0701 2 11.1201V12.8801C2 13.9201 2.85 14.7801 3.9 14.7801C5.71 14.7801 6.45 16.0601 5.54 17.6301C5.02 18.5401 5.33 19.7001 6.24 20.2201L7.97 21.2101C8.76 21.6801 9.78 21.4001 10.25 20.6101L10.36 20.4201C11.26 18.8501 12.74 18.8501 13.65 20.4201L13.76 20.6101C14.23 21.4001 15.25 21.6801 16.04 21.2101L17.77 20.2201C18.68 19.7001 18.99 18.5301 18.47 17.6301C17.56 16.0601 18.3 14.7801 20.11 14.7801C21.15 14.7801 22.01 13.9301 22.01 12.8801V11.1201C22 10.0801 21.15 9.22006 20.1 9.22006ZM12 15.2501C10.21 15.2501 8.75 13.7901 8.75 12.0001C8.75 10.2101 10.21 8.75006 12 8.75006C13.79 8.75006 15.25 10.2101 15.25 12.0001C15.25 13.7901 13.79 15.2501 12 15.2501Z"],
+    "gaming": ["M16.65 5.72H7.35C4.4 5.72 2 8.12 2 11.07V16.65C2 19.6 4.4 22 7.35 22H16.65C19.6 22 22 19.6 22 16.65V11.07C22 8.12 19.6 5.72 16.65 5.72ZM14.5 12.02C14.5 11.47 14.95 11.02 15.5 11.02C16.05 11.02 16.5 11.47 16.5 12.02C16.5 12.57 16.05 13.03 15.5 13.03C14.95 13.03 14.5 12.59 14.5 12.04V12.02ZM10.13 16.07C9.98 16.22 9.79 16.29 9.6 16.29C9.41 16.29 9.22 16.22 9.07 16.07L8.04 15.04L7.05 16.03C6.9 16.18 6.71 16.25 6.52 16.25C6.33 16.25 6.14 16.18 5.99 16.03C5.7 15.74 5.7 15.26 5.99 14.97L6.98 13.98L6.02 13.02C5.73 12.73 5.73 12.25 6.02 11.96C6.31 11.67 6.79 11.67 7.08 11.96L8.04 12.92L9.03 11.93C9.32 11.64 9.8 11.64 10.09 11.93C10.38 12.22 10.38 12.7 10.09 12.99L9.1 13.98L10.13 15.01C10.42 15.3 10.42 15.78 10.13 16.07ZM13.54 15C12.99 15 12.53 14.55 12.53 14C12.53 13.45 12.97 13 13.52 13H13.54C14.09 13 14.54 13.45 14.54 14C14.54 14.55 14.1 15 13.54 15ZM15.5 16.97C14.95 16.97 14.5 16.53 14.5 15.98V15.96C14.5 15.41 14.95 14.96 15.5 14.96C16.05 14.96 16.5 15.41 16.5 15.96C16.5 16.51 16.06 16.97 15.5 16.97ZM17.48 15C16.93 15 16.47 14.55 16.47 14C16.47 13.45 16.91 13 17.46 13H17.48C18.03 13 18.48 13.45 18.48 14C18.48 14.55 18.04 15 17.48 15Z", "M13.64 2.71L13.63 3.65C13.62 4.53 12.89 5.26 12 5.26C11.85 5.26 11.76 5.36 11.76 5.49C11.76 5.62 11.86 5.72 11.99 5.72H10.38C10.37 5.65 10.36 5.57 10.36 5.49C10.36 4.59 11.09 3.86 11.98 3.86C12.13 3.86 12.23 3.76 12.23 3.63L12.24 2.69C12.25 2.31 12.56 2 12.94 2H12.95C13.34 2 13.64 2.32 13.64 2.71Z"],
+    "apps": ["M18.6699 2H16.7699C14.5899 2 13.4399 3.15 13.4399 5.33V7.23C13.4399 9.41 14.5899 10.56 16.7699 10.56H18.6699C20.8499 10.56 21.9999 9.41 21.9999 7.23V5.33C21.9999 3.15 20.8499 2 18.6699 2Z", "M7.24 13.4301H5.34C3.15 13.4301 2 14.5801 2 16.7601V18.6601C2 20.8501 3.15 22.0001 5.33 22.0001H7.23C9.41 22.0001 10.56 20.8501 10.56 18.6701V16.7701C10.57 14.5801 9.42 13.4301 7.24 13.4301Z", "M6.29 10.58C8.6593 10.58 10.58 8.6593 10.58 6.29C10.58 3.9207 8.6593 2 6.29 2C3.9207 2 2 3.9207 2 6.29C2 8.6593 3.9207 10.58 6.29 10.58Z", "M17.7099 22C20.0792 22 21.9999 20.0793 21.9999 17.71C21.9999 15.3407 20.0792 13.42 17.7099 13.42C15.3406 13.42 13.4199 15.3407 13.4199 17.71C13.4199 20.0793 15.3406 22 17.7099 22Z"],
+    "storage": ["M17 2H8C5.79 2 4 3.79 4 6V13.25C4 13.8 4.45 14.25 5 14.25H20C20.55 14.25 21 13.8 21 13.25V6C21 3.79 19.21 2 17 2ZM8 12.75H7C6.59 12.75 6.25 12.41 6.25 12C6.25 11.59 6.59 11.25 7 11.25H8C8.41 11.25 8.75 11.59 8.75 12C8.75 12.41 8.41 12.75 8 12.75ZM8 10.25H7C6.59 10.25 6.25 9.91 6.25 9.5C6.25 9.09 6.59 8.75 7 8.75H8C8.41 8.75 8.75 9.09 8.75 9.5C8.75 9.91 8.41 10.25 8 10.25ZM8 7.75H7C6.59 7.75 6.25 7.41 6.25 7C6.25 6.59 6.59 6.25 7 6.25H8C8.41 6.25 8.75 6.59 8.75 7C8.75 7.41 8.41 7.75 8 7.75Z", "M4 16.75V18C4 20.21 5.79 22 8 22H17C19.21 22 21 20.21 21 18V16.75C21 16.2 20.55 15.75 20 15.75H5C4.45 15.75 4 16.2 4 16.75ZM17.71 19.46C17.52 19.64 17.26 19.75 17 19.75C16.74 19.75 16.48 19.64 16.29 19.46C16.11 19.27 16 19.01 16 18.75C16 18.49 16.11 18.23 16.29 18.04C16.66 17.67 17.33 17.67 17.71 18.04C17.89 18.23 18 18.49 18 18.75C18 19.01 17.89 19.27 17.71 19.46Z"],
+    "specs": ["M17.56 2H6.41C3.98 2 2 3.98 2 6.41V12.91V13.11C2 15.55 3.98 17.52 6.41 17.52H10.25C10.8 17.52 11.25 17.97 11.25 18.52V19.49C11.25 20.04 10.8 20.49 10.25 20.49H7.83C7.42 20.49 7.08 20.83 7.08 21.24C7.08 21.65 7.41 22 7.83 22H16.18C16.59 22 16.93 21.66 16.93 21.25C16.93 20.84 16.59 20.5 16.18 20.5H13.76C13.21 20.5 12.76 20.05 12.76 19.5V18.53C12.76 17.98 13.21 17.53 13.76 17.53H17.57C20.01 17.53 21.98 15.55 21.98 13.12V12.92V6.42C21.97 3.98 19.99 2 17.56 2Z"],
+    "activity": ["M16.19 2H7.81C4.17 2 2 4.17 2 7.81V16.18C2 19.83 4.17 22 7.81 22H16.18C19.82 22 21.99 19.83 21.99 16.19V7.81C22 4.17 19.83 2 16.19 2ZM9.94 13.27C9.26 14.29 8.32 15.12 7.22 15.67C7.12 15.72 7 15.75 6.89 15.75C6.61 15.75 6.35 15.6 6.22 15.34C6.03 14.97 6.18 14.52 6.56 14.33C7.43 13.9 8.17 13.24 8.7 12.44C8.88 12.17 8.88 11.83 8.7 11.56C8.16 10.76 7.42 10.1 6.56 9.67C6.18 9.49 6.03 9.04 6.22 8.66C6.4 8.29 6.85 8.14 7.22 8.33C8.32 8.88 9.26 9.71 9.94 10.73C10.46 11.5 10.46 12.5 9.94 13.27ZM17 15.75H13C12.59 15.75 12.25 15.41 12.25 15C12.25 14.59 12.59 14.25 13 14.25H17C17.41 14.25 17.75 14.59 17.75 15C17.75 15.41 17.41 15.75 17 15.75Z"],
+}
+NAV_BITMAPS = {"tweaks": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAACXBIWXMAAAsTAAALEwEAmpwYAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAOdEVYdFNvZnR3YXJlAEZpZ21hnrGWYwAAAaFJREFUeAHdVcFRwzAQPJlnPvnFT6UCQgdOCVQAVEA6IFRA6IAOyJcXoQNTQfSMZ/zIw1/b7M1IHkU+GRxesDOeKLrT7vpOkon+OlQ4kaZp1jTNjVIqw19NP4Np23aXJMnj4XAwUQGQr5H4QL8AjLHIuicAcg3yvbAmx7OI8IkxiCwhsuNx4iZRlp5zCG6LorjC0Ajkxsa2YYBL7MaJp5oJJEf6BjDRy/G5Em9e0zhsLNmnYERLAmOwQnmeeYDfDUSuY4mDAlio7XDq5rgkjtzBNjQfLQBks9ls7wtANNaX41gBg2dV1/UtdsWdR6D5MPqJvMXZjETSnQM4bU8CSs39U8mkKM87j7lMfKDw5BhfshEKNgnKqIYEdkhYUgBbLh28pSYBTkAsEVxNSUbY7DmboQGIAnj1RVhnuF+R0GwIGRorwEBjXy2pI3+iM+ALGD8Ah1PbQMY9jQDW5T0Bvs+F3FgvTowI052Af1132zB0wz2hiFMp5m/xCzdZVZWZTCa9WxX/U4q7l2J8T711OWGUTyV/G875ZGLdS1mWH/Sv8AW8gsVmJl6gpgAAAABJRU5ErkJggg=="}
+NAV_BITMAP_IMAGES = {}
+NAV_PATH_CACHE = {}
+
+
+def nav_path(d):
+    if d not in NAV_PATH_CACHE:
+        NAV_PATH_CACHE[d] = svg_path(d)
+    return NAV_PATH_CACHE[d]
+
+
+def nav_bitmap(name, color):
+    if name not in NAV_BITMAP_IMAGES:
+        NAV_BITMAP_IMAGES[name] = QImage.fromData(base64.b64decode(NAV_BITMAPS[name]))
+    base = NAV_BITMAP_IMAGES[name]
+    tinted = QImage(base.size(), QImage.Format_ARGB32_Premultiplied)
+    tinted.fill(Qt.transparent)
+    q = QPainter(tinted)
+    q.drawImage(0, 0, base)
+    q.setCompositionMode(QPainter.CompositionMode_SourceIn)
+    q.fillRect(tinted.rect(), color)
+    q.end()
+    return tinted
+
+
 def draw_nav_icon(p, name, rect, color):
-    """Sidebar icons drawn as vectors on one 24x24 grid: same stroke, round caps, same visual size for all."""
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     side = min(rect.width(), rect.height())
     p.translate(rect.center().x() - side / 2, rect.center().y() - side / 2)
     p.scale(side / 24.0, side / 24.0)
-    pen = QPen(color, 1.75)
-    pen.setCapStyle(Qt.RoundCap)
-    pen.setJoinStyle(Qt.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.NoBrush)
-
-    def line(x1, y1, x2, y2):
-        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
-
-    def dot(x, y, r):
-        p.setBrush(color)
+    if name in NAV_BITMAPS:
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawImage(QRectF(0, 0, 24, 24), nav_bitmap(name, color))
+    elif name in NAV_FILLED:
         p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(x, y), r, r)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(pen)
-
-    if name == "tweaks":
-        for y, x in ((6.5, 15.5), (12, 8.5), (17.5, 14)):
-            line(3.5, y, x - 2.9, y)
-            line(x + 2.9, y, 20.5, y)
-            p.drawEllipse(QPointF(x, y), 2.4, 2.4)
-    elif name == "gaming":
-        p.drawRoundedRect(QRectF(2.75, 7, 18.5, 10.5), 5.2, 5.2)
-        line(7.2, 12.2, 10.8, 12.2)
-        line(9, 10.4, 9, 14)
-        dot(15.2, 11.4, 1.05)
-        dot(17.6, 13.3, 1.05)
-    elif name == "apps":
-        for x, y in ((3.75, 3.75), (13.25, 3.75), (3.75, 13.25), (13.25, 13.25)):
-            p.drawRoundedRect(QRectF(x, y, 7, 7), 2, 2)
-    elif name == "storage":
-        p.drawRoundedRect(QRectF(2.75, 8, 18.5, 8.5), 3, 3)
-        line(6.6, 12.25, 10, 12.25)
-        dot(17, 12.25, 1.05)
-    elif name == "specs":
-        p.drawRoundedRect(QRectF(5, 5, 14, 10.5), 2, 2)
-        line(2.75, 19, 21.25, 19)
-    elif name == "activity":
-        path = QPainterPath()
-        path.moveTo(2.75, 12.5)
-        path.lineTo(7, 12.5)
-        path.lineTo(10, 5)
-        path.lineTo(14, 19.5)
-        path.lineTo(17, 12.5)
-        path.lineTo(21.25, 12.5)
-        p.drawPath(path)
-    elif name == "settings":
-        gear = QPainterPath()
-        teeth, r_out, r_in = 8, 9.4, 7.3
-        for i in range(teeth * 4):
-            a = 2 * math.pi * (i - 0.5) / (teeth * 4)
-            r = r_out if i % 4 in (1, 2) else r_in
-            pt = QPointF(12 + r * math.cos(a), 12 + r * math.sin(a))
-            gear.moveTo(pt) if i == 0 else gear.lineTo(pt)
-        gear.closeSubpath()
-        p.drawPath(gear)
-        p.drawEllipse(QPointF(12, 12), 3.2, 3.2)
+        p.setBrush(color)
+        for d in NAV_FILLED[name]:
+            p.drawPath(nav_path(d))
     p.restore()
 
 
@@ -191,11 +175,10 @@ def glyph_icon(ch, size=20, on_color=TEXT):
     return icon
 
 
-WRENCH_SVG = (576, 512, "M509.4 98.6c7.6-7.6 20.3-5.7 24.1 4.3 6.8 17.7 10.5 37 10.5 57.1 0 88.4-71.6 160-160 160-17.5 0-34.4-2.8-50.2-8L146.9 498.9c-28.1 28.1-73.7 28.1-101.8 0s-28.1-73.7 0-101.8L232 210.2c-5.2-15.8-8-32.6-8-50.2 0-88.4 71.6-160 160-160 20.1 0 39.4 3.7 57.1 10.5 10 3.8 11.8 16.5 4.3 24.1l-88.7 88.7c-3 3-4.7 7.1-4.7 11.3l0 41.4c0 8.8 7.2 16 16 16l41.4 0c4.2 0 8.3-1.7 11.3-4.7l88.7-88.7z")
 
 
-# Font Awesome Free 6.7.2 "download" (solid), CC BY 4.0, https://fontawesome.com/license/free
-DOWNLOAD_SVG = (512, 512, "M288 32c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 242.7-73.4-73.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l128 128c12.5 12.5 32.8 12.5 45.3 0l128-128c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L288 274.7 288 32zM64 352c-35.3 0-64 28.7-64 64l0 32c0 35.3 28.7 64 64 64l384 0c35.3 0 64-28.7 64-64l0-32c0-35.3-28.7-64-64-64l-101.5 0-45.3 45.3c-25 25-65.5 25-90.5 0L165.5 352 64 352zm368 56c13.3 0 24 10.7 24 24s-10.7 24-24 24-24-10.7-24-24 10.7-24 24-24z")
+DOWNLOAD_ICON = (18, 20, "M1 13.2044L1 16.8925C1 17.4514 1.21071 17.9875 1.58579 18.3827C1.96086 18.778 2.46957 19 3 19H15C15.5304 19 16.0391 18.778 16.4142 18.3827C16.7893 17.9875 17 17.4514 17 16.8925V13.2044M9.00112 1V12.9425M4.42969 8.3793L9.00112 12.9425L13.5725 8.3793")
+WRENCH_ICON = (20, 20, "M18.982 5.37503C18.9682 5.2148 18.6105 4.90708 18.4592 4.85219C18.3075 4.79697 18.1376 4.83456 18.0235 4.94809L15.7339 7.23769L12.7599 4.26374L15.0954 1.93712C15.2096 1.82337 15.2469 1.65413 15.1919 1.50324C15.1363 1.35205 14.7696 1.03175 14.6084 1.01787C13.1901 0.89613 11.8004 1.40061 10.7956 2.40174C9.41951 3.77278 9.05509 5.77488 9.7004 7.48143C9.62987 7.54063 9.56028 7.60336 9.49162 7.671L1.69603 14.9993C1.69328 15.002 1.69057 15.0049 1.68759 15.0075C0.770802 15.9209 0.770802 17.407 1.68759 18.3206C2.60453 19.2339 4.08537 19.2228 5.00201 18.3094C5.00596 18.3057 5.00958 18.302 5.01319 18.2979L12.305 10.4712C12.3715 10.4047 12.4332 10.3351 12.4914 10.2637C14.2049 10.9077 16.2158 10.5455 17.5931 9.1736C18.5977 8.1724 19.1044 6.78782 18.982 5.37503Z")
 
 
 def svg_path(d):
@@ -256,7 +239,11 @@ def svg_path(d):
     return path
 
 
-BUTTON_ICONS = {"Download": "download", "Repair": "repair", "Install": "install"}
+BUTTON_ICONS = {"Download": "download", "Repair": "repair", "Install": "install", "Downloads": "downloads"}
+DOWNLOADS_ICON = (
+    "M16.8 9H12.75V13.44L14.82 11.37C14.97 11.22 15.16 11.15 15.35 11.15C15.54 11.15 15.73 11.22 15.88 11.37C16.17 11.66 16.17 12.14 15.88 12.43L12.53 15.78C12.24 16.07 11.76 16.07 11.47 15.78L8.12 12.43C7.83 12.14 7.83 11.66 8.12 11.37C8.41 11.08 8.89 11.08 9.18 11.37L11.25 13.44V9H7.2C4 9 2 11 2 14.2V16.79C2 20 4 22 7.2 22H16.79C19.99 22 21.99 20 21.99 16.8V14.2C22 11 20 9 16.8 9Z",
+    "M12.75 2.75C12.75 2.34 12.41 2 12 2C11.59 2 11.25 2.34 11.25 2.75V9H12.75V2.75Z",
+)
 BUTTON_ICON_CACHE = {}
 
 
@@ -273,12 +260,18 @@ def draw_button_icon(p, name, rect, color):
     p.setPen(pen)
     p.setBrush(Qt.NoBrush)
     path = QPainterPath()
-    if name == "download":
-        w, h, d = DOWNLOAD_SVG
-        k = 17.0 / w
-        path = QTransform().translate((24 - w * k) / 2, (24 - h * k) / 2).scale(k, k).map(svg_path(d))
+    if name in ("download", "repair"):
+        w, h, d = DOWNLOAD_ICON if name == "download" else WRENCH_ICON
+        k = 1.07  # about a 1.6px stroke at the 18px button size
+        path = QTransform().translate(12 - w * k / 2, 12 - h * k / 2).scale(k, k).map(svg_path(d))
+        pen.setWidthF(2 * k)  # outline icons, drawn with their own 2 unit stroke
+        p.setPen(pen)
+    elif name == "downloads":
         p.setPen(Qt.NoPen)
         p.setBrush(color)
+        path.setFillRule(Qt.WindingFill)
+        for d in DOWNLOADS_ICON:
+            path.addPath(nav_path(d))
     elif name == "install":
         path.addRoundedRect(QRectF(4, 4, 16, 16), 3.6, 3.6)
         path.moveTo(12, 8)
@@ -286,12 +279,6 @@ def draw_button_icon(p, name, rect, color):
         path.moveTo(8.9, 11.7)
         path.lineTo(12, 14.8)
         path.lineTo(15.1, 11.7)
-    elif name == "repair":
-        w, h, d = WRENCH_SVG
-        k = 20.0 / w
-        path = QTransform().translate((24 - w * k) / 2, (24 - h * k) / 2).scale(k, k).map(svg_path(d))
-        p.setPen(Qt.NoPen)
-        p.setBrush(color)
     p.drawPath(path)
     p.restore()
 
@@ -331,6 +318,20 @@ def fix_extension(path):
         return path
     os.replace(path, path + ext)
     return path + ext
+
+
+def refresh_shell(folder, path=""):
+    """Tell Explorer a download changed, so the desktop redraws the finished file without a manual refresh."""
+    if os.name != "nt":
+        return
+    notify = ctypes.windll.shell32.SHChangeNotify
+    notify.argtypes = [ctypes.c_long, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p]
+    notify.restype = None
+    flags = 0x0005 | 0x1000  # SHCNF_PATHW | SHCNF_FLUSH
+    if path and os.path.exists(path):
+        notify(0x00002000, flags, path, None)  # SHCNE_UPDATEITEM
+        folder = os.path.dirname(path)
+    notify(0x00001000, flags, str(folder), None)  # SHCNE_UPDATEDIR
 
 
 def clock_text():
@@ -950,8 +951,8 @@ class AnimButton(QPushButton):
         self.a_cursor = QPropertyAnimation(self, b"cursorPosition", self)
         self.a_cursor.setDuration(100)
         self.a_cursor.setEasingCurve(QEasingCurve.OutCubic)
-        self.pressed.connect(lambda: self.go(self.a_press, 1.0, 70, QEasingCurve.OutCubic))
-        self.released.connect(lambda: self.go(self.a_press, 0.0, 180, QEasingCurve.OutCubic))
+        self.pressed.connect(lambda: self.go(self.a_press, 1.0, 120, QEasingCurve.OutCubic))
+        self.released.connect(lambda: self.go(self.a_press, 0.0, 280, QEasingCurve.OutCubic))
 
     def go(self, anim, end, ms, curve=QEasingCurve.OutCubic):
         anim.stop()
@@ -1316,6 +1317,12 @@ class Button(AnimButton):
         self.setFont(f)
         self.setIconSize(QSize(18, 18))
         self._enable = 1.0 if self.isEnabled() else 0.0
+        self._busy, self._finishing = False, False
+        self._mix, self._known, self._fill = 0.0, 0.0, 0.0
+        self._fill_target, self._hold_until, self._last_tick = None, 0.0, 0.0
+        self.ticker = QTimer(self)
+        self.ticker.setInterval(16)
+        self.ticker.timeout.connect(self._tick)
         self.a_enable = QPropertyAnimation(self, b"enableMix", self)
         self._swap, self._prev = 1.0, None
         self.a_swap = QVariantAnimation(self)
@@ -1363,14 +1370,91 @@ class Button(AnimButton):
 
     def changeEvent(self, e):
         if e.type() == QEvent.EnabledChange:
-            self.go(self.a_enable, 1.0 if self.isEnabled() else 0.0, 380, QEasingCurve.InOutSine)
+            self.go(self.a_enable, 1.0 if self.isEnabled() else 0.0, 320, QEasingCurve.OutSine)
         super().changeEvent(e)
+
+    def show_progress(self, value):
+        if not self._busy:
+            self._busy = True
+            self._fill = 0.0
+            self._known = 0.0
+        self._finishing = False
+        self._fill_target = None if value is None or value < 0 else min(1.0, float(value))
+        self._start_ticks()
+
+    def end_progress(self, done):
+        if not self._busy:
+            return
+        if done and self._fill_target is not None:
+            self._fill_target = 1.0
+            if not self._finishing:
+                self._finishing = True
+                self._hold_until = 0.0
+        else:
+            self._busy = False
+            self._finishing = False
+        self._start_ticks()
+
+    def _start_ticks(self):
+        if not self.ticker.isActive():
+            self._last_tick = time.monotonic()
+            self.ticker.start()
+
+    def _tick(self):
+        now = time.monotonic()
+        dt = min(0.05, max(0.0, now - self._last_tick))
+        self._last_tick = now
+
+        def ease(cur, target, tau):
+            return cur + (target - cur) * (1.0 - math.exp(-dt / tau))
+
+        if self._busy:
+            target = self._fill_target
+            if target is not None:
+                self._fill = ease(self._fill, target, 0.14)
+            self._known = ease(self._known, 1.0 if target is not None else 0.0, 0.09)
+            if self._finishing and self._fill >= 0.996:
+                self._fill = 1.0
+                if not self._hold_until:
+                    self._hold_until = now + 0.2
+                elif now >= self._hold_until:
+                    self._busy = False
+                    self._finishing = False
+        self._mix = ease(self._mix, 1.0 if self._busy else 0.0, 0.07)
+        if self._busy and self._mix > 0.998:
+            self._mix = 1.0
+        if not self._busy and self._mix < 0.003:
+            self._mix, self._known, self._fill = 0.0, 0.0, 0.0
+            self.ticker.stop()
+        self.update()
+
+    def paint_progress(self, p, path, r):
+        w, h = r.width(), r.height()
+        mix, known, fill = self._mix, self._known, self._fill
+        bh = 3.0
+        y = h - bh
+        p.save()
+        p.setClipPath(path)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, int(14 * mix)))
+        p.drawRect(QRectF(0, y, w, bh))
+        if known < 0.999:
+            t = (time.monotonic() * 0.7) % 1.0
+            t = t * t * (3 - 2 * t)
+            seg = w * 0.3
+            p.setBrush(QColor(255, 255, 255, int(170 * mix * (1.0 - known))))
+            p.drawRoundedRect(QRectF(-seg + (w + seg) * t, y, seg, bh), bh / 2, bh / 2)
+        if known > 0.001:
+            p.setBrush(QColor(255, 255, 255, int(170 * mix * known)))
+            p.drawRoundedRect(QRectF(-bh, y, bh + w * fill, bh), bh / 2, bh / 2)
+        p.restore()
 
     def sizeHint(self):
         fm = QFontMetrics(self.font())
         w = fm.horizontalAdvance(self.text().strip()) + self.k["px"] * 2
         if not self.icon().isNull():
-            w += self.iconSize().width() + 8
+            w += self.iconSize().width() + 11
         return QSize(w, fm.height() + self.k["py"] * 2)
 
     def paintEvent(self, _):
@@ -1379,13 +1463,14 @@ class Button(AnimButton):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
         on = self.isEnabled()
         lit = self.kind == "pill" and self.isChecked()
-        if not on:
-            base, text = k["dis"], k["dis_text"]
-        elif lit:
+        if lit:
             base, text = (52, 52, 52), (255, 255, 255)
         else:
-            base = k["base"]
-            text = k["text"]
+            base, text = k["base"], k["text"]
+        # fade to the disabled colours rather than jumping, so the click flash is seen first
+        e = self._enable
+        base = tuple(d + (c - d) * e for c, d in zip(base, k["dis"]))
+        text = tuple(int(d + (c - d) * e) for c, d in zip(text, k["dis_text"]))
         dark = 1.0 - 0.08 * self._press
         base = tuple(max(0, int(c * dark)) for c in base)
         r = QRectF(self.rect())
@@ -1404,6 +1489,8 @@ class Button(AnimButton):
             p.setClipping(False)
         else:
             p.fillPath(path, QColor(*(int(c) for c in base)))
+        if self._mix > 0.002:
+            self.paint_progress(p, path, r)
         if on and not lit:
             inner = QPainterPath()
             inner.addRoundedRect(r.adjusted(1, 1, -1, -1), k["r"] - 1, k["r"] - 1)
@@ -1412,6 +1499,7 @@ class Button(AnimButton):
         edge.addRoundedRect(line, k["r"], k["r"])
         p.setPen(QPen(QColor(255, 255, 255, 14), hair))
         p.drawPath(edge)
+        p.restore()
         p.setPen(QColor(*text))
         p.setFont(self.font())
         fm = QFontMetrics(self.font())
@@ -1425,13 +1513,18 @@ class Button(AnimButton):
                 p.drawText(QRectF(self.rect()), Qt.AlignCenter, label)
                 return
             # centre what is actually visible: the icon's drawn pixels, the gap and the letters themselves
-            side, gap = self.iconSize().width(), 7
+            side, gap = self.iconSize().width(), 10
             left, width = icon_ink(icon)
             ink = fm.tightBoundingRect(label)
             x = (self.width() - (width * side + gap + ink.width())) / 2
-            pm = icon.pixmap(self.iconSize(), QIcon.Normal, QIcon.On if lit else QIcon.Off)
-            p.drawPixmap(QRectF(x - left * side, (self.height() - self.iconSize().height()) / 2,
-                                side, self.iconSize().height()), pm, QRectF(pm.rect()))
+            dpr = self.devicePixelRatioF()
+            left_edge = round((x - left * side) * dpr) / dpr  # start on a whole screen pixel
+            top = round((self.height() - side) / 2 * dpr) / dpr
+            name = next((n for n, i in BUTTON_ICON_CACHE.items() if i.cacheKey() == icon.cacheKey()), None)
+            if name:
+                draw_button_icon(p, name, QRectF(left_edge, top, side, side), QColor(*text))
+            else:
+                icon.paint(p, QRect(round(left_edge), round(top), side, side))
             p.drawText(QRectF(x + width * side + gap - ink.x(), 0, ink.width() + ink.x() + 4, self.height()),
                        Qt.AlignVCenter | Qt.AlignLeft, label)
 
@@ -1442,7 +1535,6 @@ class Button(AnimButton):
             draw(self.text(), self.icon(), max(0.0, (t - 0.35) / 0.65))
         else:
             draw(self.text(), self.icon(), 1.0)
-        p.restore()
 
 
 class NavButton(AnimButton):
@@ -1856,7 +1948,7 @@ class WINDOWPOS(ctypes.Structure):
 
 
 class CountBadge(QWidget):
-    """iOS style red count badge on the top right corner of another widget. It springs in, cross-fades its
+    """Quiet grey count badge on the top right corner of another widget. It fades in, cross-fades its
     number when the count changes, and shrinks away at zero."""
     H = 20
     PAD = 10      # spare room around the badge so the overshoot is never clipped
@@ -1867,7 +1959,7 @@ class CountBadge(QWidget):
         self.count = 0
         self.text = self.old_text = ""
         self.scale, self.alpha, self.bw, self.roll, self.up = 0.0, 0.0, float(self.H), 1.0, 1
-        self.step = None
+        self.step = self.target = None
         self.anim = QVariantAnimation(self)
         self.anim.setStartValue(0.0)
         self.anim.setEndValue(1.0)
@@ -1876,6 +1968,12 @@ class CountBadge(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.resize(44 + 2 * self.PAD, self.H + 2 * self.PAD)
         self.hide()
+
+    def follow(self, target):
+        """Act as part of the target button: press in, darken and light up together with it."""
+        self.target = target
+        target.a_press.valueChanged.connect(lambda _: self.update())
+        target.toggled.connect(lambda _: self.update())
 
     def badge_font(self):
         f = QFont(self.font())
@@ -1892,10 +1990,12 @@ class CountBadge(QWidget):
         self.anim.stop()
         s0, a0, w0 = self.scale, self.alpha, self.bw
         if n == 0:
+            ease = QEasingCurve(QEasingCurve.InOutSine)
+
             def step(t):
-                e = t * t
-                self.scale, self.alpha = s0 + (0.3 - s0) * e, a0 * (1 - e)
-            self.run(step, 200)
+                e = ease.valueForProgress(t)
+                self.scale, self.alpha = s0 + (0.85 - s0) * e, a0 * (1 - e)
+            self.run(step, 260)
             return
         self.old_text, self.text = self.text, "99+" if n > 99 else str(n)
         self.up = 1 if n > old else -1
@@ -1904,24 +2004,19 @@ class CountBadge(QWidget):
         rolling = not appearing and self.text != self.old_text
         if appearing:
             w0 = self.bw = width
+            s0 = max(s0, 0.85)
         self.roll = 0.0 if rolling else 1.0
-        spring = QEasingCurve(QEasingCurve.OutBack)
-        spring.setOvershoot(2.6)
-        smooth = QEasingCurve(QEasingCurve.OutCubic)
-        glide = QEasingCurve(QEasingCurve.InOutSine)
+        ease = QEasingCurve(QEasingCurve.OutCubic if appearing else QEasingCurve.InOutSine)
 
         def step(t):
-            if appearing:
-                self.scale = s0 + (1 - s0) * spring.valueForProgress(t)
-            else:
-                self.scale = s0 + (1 - s0) * smooth.valueForProgress(t)  # stays at 1 unless mid-entrance
-            self.alpha = a0 + (1 - a0) * min(1.0, t * 3)
-            e = glide.valueForProgress(t)
+            e = ease.valueForProgress(t)
+            self.scale = s0 + (1 - s0) * e
+            self.alpha = a0 + (1 - a0) * e
             self.bw = w0 + (width - w0) * e
             if rolling:
                 self.roll = e
         self.show()
-        self.run(step, 420)
+        self.run(step, 340)
 
     def run(self, step, ms):
         self.step = step
@@ -1952,27 +2047,31 @@ class CountBadge(QWidget):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         p.scale(dpr * self.SS, dpr * self.SS)
         r = QRectF(self.width() - self.PAD - self.bw, self.PAD, self.bw, self.H)
+        press, lit = 0.0, False
+        if self.target is not None:
+            press, lit = max(self.target._press, 0.0), self.target.isChecked()
+            # same squish as the button, around the button's centre, so the two move as one piece
+            centre = QRectF(self.target.geometry()).center() - QPointF(self.pos())
+            p.translate(centre)
+            p.scale(1.0 - 0.035 * press, 1.0 - 0.035 * press)
+            p.translate(-centre)
         p.translate(r.center())
         p.scale(self.scale, self.scale)
         p.translate(-r.center())
-        # the badge sits in a thin frame with the same fill and hairline edge as the app's buttons
         hair = 1.0 / dpr
-        frame = r.adjusted(-2, -2, 2, 2)
-        outer = QPainterPath()
-        outer.addRoundedRect(frame, frame.height() / 2, frame.height() / 2)
-        p.fillPath(outer, QColor(*Button.KINDS["ghost"]["base"]))
-        edge = QPainterPath()
-        inner = frame.adjusted(hair / 2, hair / 2, -hair / 2, -hair / 2)
-        edge.addRoundedRect(inner, inner.height() / 2, inner.height() / 2)
-        p.setPen(QPen(QColor(255, 255, 255, 14), hair))
-        p.drawPath(edge)
         shape = QPainterPath()
         shape.addRoundedRect(r, self.H / 2, self.H / 2)
-        p.fillPath(shape, QColor("#ff3b30"))
+        shade = int((66 if lit else 36) * (1.0 - 0.08 * press))  # lighter while the panel is open
+        p.fillPath(shape, QColor(shade, shade, shade))
+        edge = QPainterPath()
+        inner = r.adjusted(hair / 2, hair / 2, -hair / 2, -hair / 2)
+        edge.addRoundedRect(inner, inner.height() / 2, inner.height() / 2)
+        p.setPen(QPen(QColor(255, 255, 255, 28), hair))
+        p.drawPath(edge)
         p.setClipPath(shape)
-        p.setPen(QColor("#ffffff"))
+        p.setPen(QColor(225, 225, 225))
         p.setFont(self.badge_font())
-        slide = self.H * 0.4
+        slide = self.H * 0.2
         if self.roll < 1.0:
             # the old number is mostly gone before the new one is strong, so the two never read as a smudge
             p.setOpacity(max(0.0, 1.0 - self.roll / 0.65))
@@ -3392,7 +3491,6 @@ class ActionRow(Row):
         for i, a in enumerate(actions):
             b = Button(a[0])
             b.setCursor(Qt.PointingHandCursor)
-            b.setIcon(button_icon(a[0]))
             b.setFixedWidth(self.action_width(b, (a[0], a[1])))
             b.clicked.connect(lambda _=False, i=i: self.click(i))
             self.right.addWidget(b)
@@ -3401,10 +3499,7 @@ class ActionRow(Row):
     @staticmethod
     def action_width(button, labels):
         fm = QFontMetrics(button.font())
-        icon_w = button.iconSize().width() + 8
-        need = max(fm.horizontalAdvance(t) + (icon_w if t in BUTTON_ICONS else 0) for t in labels + ("Cancel", "Retry"))
-        if any(t in BUTTON_ICONS for t in labels):
-            need = max(need, fm.horizontalAdvance("Download") + icon_w)
+        need = max(fm.horizontalAdvance(t) for t in labels + ("Cancel", "Retry", "Download"))
         return max(ROW_ACTION_BUTTON_WIDTH, need + 24)
 
     def set_action_label(self, i, label, done):
@@ -3444,10 +3539,10 @@ class ActionRow(Row):
 
     def click(self, i):
         job = self.jobs[i]
+        _, _, kind, fn = self.actions[i]
         if job and job.active:
             self.kernel.jobs.cancel(job)
             return
-        _, _, kind, fn = self.actions[i]
         job = Job(self.title, kind, self.key, fn, domain=self.domain)
         job.changed.connect(self.refresh)
         if self.on_finish:
@@ -3464,7 +3559,13 @@ class ActionRow(Row):
         self.on_finish(self)
 
     def refresh(self):
-        for (label, done, _, _), b, job in zip(self.actions, self.buttons, self.jobs):
+        for (label, done, kind, _), b, job in zip(self.actions, self.buttons, self.jobs):
+            busy = kind == "download" and job is not None and job.active
+            if busy:
+                known = job.state == "running" and job.progress is not None and job.progress >= 0
+                b.show_progress(job.progress if known else None)
+            else:
+                b.end_progress(job is not None and job.state == "done")
             if job is None:
                 text = label
             elif job.active:
@@ -3472,7 +3573,7 @@ class ActionRow(Row):
             else:
                 text = {"done": done, "cancelled": label}.get(job.state, "Retry")
             b.setText(text)
-            b.setIcon(button_icon(text))
+            b.setEnabled(True)
 
 
 class ElidedLabel(QLabel):
@@ -6463,10 +6564,11 @@ class Kernel(QWidget):
         self.pill = Button("Downloads", "pill")
         self.pill.setParent(self)
         self.pill.setCheckable(True)
-        self.pill.setIcon(glyph_icon(GLYPH["downloads"], 18, TEXT))
+        self.pill.setIcon(button_icon("Downloads"))
         self.pill.setCheckable(True)
         self.pill.clicked.connect(self.toggle_downloads)
         self.badge = CountBadge(self)
+        self.badge.follow(self.pill)
         self.pill_tick = QTimer(self)
         self.pill_tick.setInterval(250)
         self.pill_tick.timeout.connect(self.refresh_pill_backdrop)
@@ -7636,11 +7738,14 @@ class Kernel(QWidget):
 
     def app_actions(self, pkg_id):
         def dl(job):
-            result = apps.download(pkg_id, self.cfg.download_dir, job)
-            path = fix_extension(job.path)
-            if path != job.path:
-                job.update(path=path)
-            return result
+            try:
+                result = apps.download(pkg_id, self.cfg.download_dir, job)
+                path = fix_extension(job.path)
+                if path != job.path:
+                    job.update(path=path)
+                return result
+            finally:  # also after a cancel or failure, so a removed partial file disappears too
+                refresh_shell(self.cfg.download_dir, job.path)
         return [("Download", "Download", "download", dl)]
 
     def detect_vcredists(self, row):
