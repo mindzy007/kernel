@@ -2053,7 +2053,7 @@ class WINDOWPOS(ctypes.Structure):
 
 class CountBadge(QWidget):
     """Quiet grey count badge on the top right corner of another widget. It fades in, cross-fades its
-    number when the count changes, and shrinks away at zero."""
+    number when the count changes, and fades out at zero."""
     H = 20
     PAD = 10      # spare room around the badge so the overshoot is never clipped
     SS = 4        # drawn this many times larger then scaled down, for smooth edges
@@ -2062,7 +2062,7 @@ class CountBadge(QWidget):
         super().__init__(parent)
         self.count = 0
         self.text = self.old_text = ""
-        self.scale, self.alpha, self.bw, self.roll, self.up = 0.0, 0.0, float(self.H), 1.0, 1
+        self.alpha, self.bw, self.roll = 0.0, float(self.H), 1.0
         self.step = self.target = None
         self.anim = QVariantAnimation(self)
         self.anim.setStartValue(0.0)
@@ -2092,35 +2092,29 @@ class CountBadge(QWidget):
             return
         old, self.count = self.count, n
         self.anim.stop()
-        s0, a0, w0 = self.scale, self.alpha, self.bw
+        a0, w0 = self.alpha, self.bw
+        ease = QEasingCurve(QEasingCurve.InOutSine)
         if n == 0:
-            ease = QEasingCurve(QEasingCurve.InOutSine)
-
             def step(t):
-                e = ease.valueForProgress(t)
-                self.scale, self.alpha = s0 + (0.85 - s0) * e, a0 * (1 - e)
-            self.run(step, 260)
+                self.alpha = a0 * (1 - ease.valueForProgress(t))
+            self.run(step, 300)
             return
         self.old_text, self.text = self.text, "99+" if n > 99 else str(n)
-        self.up = 1 if n > old else -1
         width = max(self.H, QFontMetricsF(self.badge_font()).horizontalAdvance(self.text) + 11)
         appearing = old == 0
         rolling = not appearing and self.text != self.old_text
         if appearing:
             w0 = self.bw = width
-            s0 = max(s0, 0.85)
         self.roll = 0.0 if rolling else 1.0
-        ease = QEasingCurve(QEasingCurve.OutCubic if appearing else QEasingCurve.InOutSine)
 
         def step(t):
             e = ease.valueForProgress(t)
-            self.scale = s0 + (1 - s0) * e
             self.alpha = a0 + (1 - a0) * e
             self.bw = w0 + (width - w0) * e
             if rolling:
                 self.roll = e
         self.show()
-        self.run(step, 340)
+        self.run(step, 300)
 
     def run(self, step, ms):
         self.step = step
@@ -2134,7 +2128,7 @@ class CountBadge(QWidget):
 
     def done(self):
         if self.count == 0:
-            self.scale = self.alpha = 0.0
+            self.alpha = 0.0
             self.hide()
 
     def attach(self, target):
@@ -2159,9 +2153,6 @@ class CountBadge(QWidget):
             p.translate(centre)
             p.scale(1.0 - 0.035 * press, 1.0 - 0.035 * press)
             p.translate(-centre)
-        p.translate(r.center())
-        p.scale(self.scale, self.scale)
-        p.translate(-r.center())
         hair = 1.0 / dpr
         shape = QPainterPath()
         shape.addRoundedRect(r, self.H / 2, self.H / 2)
@@ -2175,13 +2166,11 @@ class CountBadge(QWidget):
         p.setClipPath(shape)
         p.setPen(QColor(225, 225, 225))
         p.setFont(self.badge_font())
-        slide = self.H * 0.2
         if self.roll < 1.0:
-            # the old number is mostly gone before the new one is strong, so the two never read as a smudge
             p.setOpacity(max(0.0, 1.0 - self.roll / 0.65))
-            p.drawText(r.translated(0, -self.up * slide * self.roll), Qt.AlignCenter, self.old_text)
+            p.drawText(r, Qt.AlignCenter, self.old_text)
             p.setOpacity(max(0.0, (self.roll - 0.35) / 0.65))
-        p.drawText(r.translated(0, self.up * slide * (1.0 - self.roll)), Qt.AlignCenter, self.text)
+        p.drawText(r, Qt.AlignCenter, self.text)
         p.end()
         img = img.scaled(out, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         img.setDevicePixelRatio(dpr)
