@@ -1320,6 +1320,8 @@ class Button(AnimButton):
         self.setIconSize(QSize(18, 18))
         self._enable = 1.0 if self.isEnabled() else 0.0
         self._busy, self._finishing = False, False
+        self.lifted, self._applied_lift, self._prev_lift = False, False, False
+        self._pending = None
         self._mix, self._known, self._fill = 0.0, 0.0, 0.0
         self._fill_target, self._hold_until, self._last_tick = None, 0.0, 0.0
         self.ticker = QTimer(self)
@@ -1328,7 +1330,7 @@ class Button(AnimButton):
         self.a_enable = QPropertyAnimation(self, b"enableMix", self)
         self._swap, self._prev = 1.0, None
         self.a_swap = QVariantAnimation(self)
-        self.a_swap.setDuration(260)
+        self.a_swap.setDuration(300)
         self.a_swap.setStartValue(0.0)
         self.a_swap.setEndValue(1.0)
         self.a_swap.setEasingCurve(QEasingCurve.InOutSine)
@@ -1352,7 +1354,12 @@ class Button(AnimButton):
         self.a_swap.start()
 
     def setText(self, text):
+        if self._finishing and text != self.text():
+            self._pending = (text, self.lifted)
+            return
         before, self._prev_icon = (self.text(), self.icon().cacheKey()), self.icon()
+        if text != before[0]:
+            self._prev_lift, self._applied_lift = self._applied_lift, self.lifted
         super().setText(text)
         self._begin_swap(before)
 
@@ -1375,7 +1382,15 @@ class Button(AnimButton):
             self.go(self.a_enable, 1.0 if self.isEnabled() else 0.0, 320, QEasingCurve.OutSine)
         super().changeEvent(e)
 
+    def flush_pending(self):
+        if self._pending is not None:
+            text, lifted = self._pending
+            self._pending = None
+            self.lifted = lifted
+            self.setText(text)
+
     def show_progress(self, value):
+        self._pending = None
         if not self._busy:
             self._busy = True
             self._fill = 0.0
@@ -1395,6 +1410,7 @@ class Button(AnimButton):
         else:
             self._busy = False
             self._finishing = False
+            self.flush_pending()
         self._start_ticks()
 
     def _start_ticks(self):
@@ -1413,15 +1429,16 @@ class Button(AnimButton):
         if self._busy:
             target = self._fill_target
             if target is not None:
-                self._fill = ease(self._fill, target, 0.14)
+                self._fill = ease(self._fill, target, 0.07 if self._finishing else 0.14)
             self._known = ease(self._known, 1.0 if target is not None else 0.0, 0.09)
             if self._finishing and self._fill >= 0.996:
                 self._fill = 1.0
                 if not self._hold_until:
-                    self._hold_until = now + 0.2
+                    self._hold_until = now + 0.15
                 elif now >= self._hold_until:
                     self._busy = False
                     self._finishing = False
+                    self.flush_pending()
         self._mix = ease(self._mix, 1.0 if self._busy else 0.0, 0.07)
         if self._busy and self._mix > 0.998:
             self._mix = 1.0
@@ -1438,8 +1455,7 @@ class Button(AnimButton):
     def text_lift(self):
         if PROGRESS_STYLE != "inset":
             return 0.0
-        m = self._mix
-        return (self.BAR_GAP + self.BAR_H) / 2.0 * m * m * (3 - 2 * m)
+        return (self.BAR_GAP + self.BAR_H) / 2.0 - 0.75
 
     def bar_motion(self):
         t = (time.monotonic() * 0.7) % 1.0
@@ -1473,7 +1489,7 @@ class Button(AnimButton):
     def paint_bar_inset(self, p, path, r):
         w, h = r.width(), r.height()
         cap = QFontMetrics(self.font()).capHeight()
-        self.draw_bar(p, 14.0, w - 28.0, h / 2.0 + cap / 2.0 + (self.BAR_GAP - self.BAR_H) / 2.0, self.BAR_H, 22, 190)
+        self.draw_bar(p, 14.0, w - 28.0, h / 2.0 + cap / 2.0 + self.BAR_GAP - self.text_lift(), self.BAR_H, 44, 200)
 
     def paint_bar_underline(self, p, path, r):
         w, h = r.width(), r.height()
@@ -1587,15 +1603,17 @@ class Button(AnimButton):
         p.setPen(QColor(*text))
         p.setFont(self.font())
         fm = QFontMetrics(self.font())
-        p.translate(0, -self.text_lift())
 
-        def draw(label, icon, alpha):
+        def draw(label, icon, alpha, raised=False):
             if alpha <= 0.0:
                 return
+            p.save()
+            p.translate(0, -self.text_lift() if raised else 0.0)
             p.setOpacity(alpha)
             label = label.strip()
             if icon is None or icon.isNull():
                 p.drawText(QRectF(self.rect()), Qt.AlignCenter, label)
+                p.restore()
                 return
             # centre what is actually visible: the icon's drawn pixels, the gap and the letters themselves
             side, gap = self.iconSize().width(), 10
@@ -1612,14 +1630,15 @@ class Button(AnimButton):
                 icon.paint(p, QRect(round(left_edge), round(top), side, side))
             p.drawText(QRectF(x + width * side + gap - ink.x(), 0, ink.width() + ink.x() + 4, self.height()),
                        Qt.AlignVCenter | Qt.AlignLeft, label)
+            p.restore()
 
         # a plain fade: the old label leaves as the new one arrives, with only a short overlap
         t = self._swap
         if t < 1.0 and self._prev is not None:
-            draw(self._prev[0], self._prev[1], max(0.0, 1.0 - t / 0.55))
-            draw(self.text(), self.icon(), max(0.0, (t - 0.35) / 0.65))
+            draw(self._prev[0], self._prev[1], max(0.0, 1.0 - t / 0.55), self._prev_lift)
+            draw(self.text(), self.icon(), max(0.0, (t - 0.35) / 0.65), self._applied_lift)
         else:
-            draw(self.text(), self.icon(), 1.0)
+            draw(self.text(), self.icon(), 1.0, self._applied_lift)
 
 
 class NavButton(AnimButton):
@@ -3657,6 +3676,7 @@ class ActionRow(Row):
                 text = "Cancel"
             else:
                 text = {"done": done, "cancelled": label}.get(job.state, "Retry")
+            b.lifted = busy
             b.setText(text)
             b.setEnabled(True)
 
