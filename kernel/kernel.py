@@ -54,6 +54,7 @@ BUG_HINT = "A free GitHub account is needed to submit."
 SIDEBAR_BG = "#080808"
 BG, BORDER, TEXT, MUTED = "#0b0b0b", "#1a1a1a", "#ffffff", "#7a7a7a"
 ROW_ACTION_BUTTON_WIDTH = 96
+PROGRESS_STYLE = "inset"
 CUSTOM_TITLEBAR = True
 TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3, 2, 0, 56
 TINT = 140
@@ -241,8 +242,8 @@ def svg_path(d):
 
 BUTTON_ICONS = {"Download": "download", "Repair": "repair", "Install": "install", "Downloads": "downloads"}
 DOWNLOADS_ICON = (
-    "M16.8 9H12.75V13.44L14.82 11.37C14.97 11.22 15.16 11.15 15.35 11.15C15.54 11.15 15.73 11.22 15.88 11.37C16.17 11.66 16.17 12.14 15.88 12.43L12.53 15.78C12.24 16.07 11.76 16.07 11.47 15.78L8.12 12.43C7.83 12.14 7.83 11.66 8.12 11.37C8.41 11.08 8.89 11.08 9.18 11.37L11.25 13.44V9H7.2C4 9 2 11 2 14.2V16.79C2 20 4 22 7.2 22H16.79C19.99 22 21.99 20 21.99 16.8V14.2C22 11 20 9 16.8 9Z",
-    "M12.75 2.75C12.75 2.34 12.41 2 12 2C11.59 2 11.25 2.34 11.25 2.75V9H12.75V2.75Z",
+    "M9.33005 6H14.67C17.99 6 19.34 8.35 17.69 11.22L16.95 12.5C16.77 12.81 16.44 13 16.08 13H7.92005C7.56005 13 7.23005 12.81 7.05005 12.5L6.31005 11.22C4.66005 8.35 6.01005 6 9.33005 6Z",
+    "M8.79006 14H15.2201C15.6101 14 15.8501 14.42 15.6501 14.75L15.0101 15.85C13.3601 18.72 10.6401 18.72 8.99006 15.85L8.35006 14.75C8.16006 14.42 8.40006 14 8.79006 14Z",
 )
 BUTTON_ICON_CACHE = {}
 
@@ -1429,25 +1430,98 @@ class Button(AnimButton):
         self.update()
 
     def paint_progress(self, p, path, r):
-        w, h = r.width(), r.height()
+        getattr(self, "paint_bar_" + PROGRESS_STYLE)(p, path, r)
+
+    def bar_motion(self):
+        t = (time.monotonic() * 0.7) % 1.0
+        return t * t * (3 - 2 * t)
+
+    def draw_bar(self, p, left, width, y, bh, track, strong, clip=None):
         mix, known, fill = self._mix, self._known, self._fill
-        bh = 3.0
-        y = h - bh
+        box = QRectF(left, y, width, bh)
+        if clip is None:
+            clip = QPainterPath()
+            clip.addRoundedRect(box, bh / 2, bh / 2)
         p.save()
-        p.setClipPath(path)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, int(14 * mix)))
-        p.drawRect(QRectF(0, y, w, bh))
+        p.setClipPath(clip)
+        p.setBrush(QColor(255, 255, 255, int(track * mix)))
+        p.drawRect(box)
         if known < 0.999:
-            t = (time.monotonic() * 0.7) % 1.0
-            t = t * t * (3 - 2 * t)
-            seg = w * 0.3
-            p.setBrush(QColor(255, 255, 255, int(170 * mix * (1.0 - known))))
-            p.drawRoundedRect(QRectF(-seg + (w + seg) * t, y, seg, bh), bh / 2, bh / 2)
+            seg = width * 0.3
+            p.setBrush(QColor(255, 255, 255, int(strong * mix * (1.0 - known))))
+            p.drawRoundedRect(QRectF(left - seg + (width + seg) * self.bar_motion(), y, seg, bh), bh / 2, bh / 2)
         if known > 0.001:
-            p.setBrush(QColor(255, 255, 255, int(170 * mix * known)))
-            p.drawRoundedRect(QRectF(-bh, y, bh + w * fill, bh), bh / 2, bh / 2)
+            p.setBrush(QColor(255, 255, 255, int(strong * mix * known)))
+            p.drawRoundedRect(QRectF(left - bh, y, bh + width * fill, bh), bh / 2, bh / 2)
+        p.restore()
+
+    def paint_bar_bottom(self, p, path, r):
+        w, h = r.width(), r.height()
+        self.draw_bar(p, 0.0, w, h - 3.0, 3.0, 14, 170, path)
+
+    def paint_bar_inset(self, p, path, r):
+        w, h = r.width(), r.height()
+        self.draw_bar(p, 14.0, w - 28.0, h - 8.0, 2.0, 22, 190)
+
+    def paint_bar_underline(self, p, path, r):
+        w, h = r.width(), r.height()
+        fm = QFontMetrics(self.font())
+        tw = fm.horizontalAdvance("Cancel")
+        self.draw_bar(p, (w - tw) / 2.0, float(tw), h / 2.0 + fm.height() / 2.0, 1.5, 22, 190)
+
+    def paint_bar_fill(self, p, path, r):
+        w, h = r.width(), r.height()
+        mix, known, fill = self._mix, self._known, self._fill
+        p.save()
+        p.setClipPath(path)
+        p.setPen(Qt.NoPen)
+        if known < 0.999:
+            seg = w * 0.4
+            p.setBrush(QColor(255, 255, 255, int(8 * mix * (1.0 - known))))
+            p.drawRect(QRectF(-seg + (w + seg) * self.bar_motion(), 0, seg, h))
+        if known > 0.001:
+            p.setBrush(QColor(255, 255, 255, int(11 * mix * known)))
+            p.drawRect(QRectF(0, 0, w * fill, h))
+        p.restore()
+
+    def paint_bar_outline(self, p, path, r):
+        w, h = r.width(), r.height()
+        mix, known, fill = self._mix, self._known, self._fill
+        inset, pw = 0.75, 1.5
+        rr = self.k["r"] - inset
+        x0, y0, x1, y1 = inset, inset, w - inset, h - inset
+        ring = QPainterPath()
+        ring.moveTo((x0 + x1) / 2, y0)
+        ring.lineTo(x1 - rr, y0)
+        ring.arcTo(QRectF(x1 - 2 * rr, y0, 2 * rr, 2 * rr), 90, -90)
+        ring.lineTo(x1, y1 - rr)
+        ring.arcTo(QRectF(x1 - 2 * rr, y1 - 2 * rr, 2 * rr, 2 * rr), 0, -90)
+        ring.lineTo(x0 + rr, y1)
+        ring.arcTo(QRectF(x0, y1 - 2 * rr, 2 * rr, 2 * rr), 270, -90)
+        ring.lineTo(x0, y0 + rr)
+        ring.arcTo(QRectF(x0, y0, 2 * rr, 2 * rr), 180, -90)
+        ring.closeSubpath()
+        total = ring.length()
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, int(20 * mix)), pw))
+        p.drawPath(ring)
+        if known > 0.001 and fill * total > 0.5:
+            pen = QPen(QColor(255, 255, 255, int(190 * mix * known)), pw)
+            pen.setCapStyle(Qt.FlatCap)
+            pen.setDashPattern([fill * total / pw, total * 2 / pw])
+            p.setPen(pen)
+            p.drawPath(ring)
+        if known < 0.999:
+            pen = QPen(QColor(255, 255, 255, int(190 * mix * (1.0 - known))), pw)
+            pen.setCapStyle(Qt.FlatCap)
+            pen.setDashPattern([total * 0.25 / pw, total * 0.75 / pw])
+            pen.setDashOffset(-self.bar_motion() * total / pw)
+            p.setPen(pen)
+            p.drawPath(ring)
         p.restore()
 
     def sizeHint(self):
