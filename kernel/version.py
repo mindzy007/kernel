@@ -1,2 +1,2 @@
-VERSION = "26.3.3"
+VERSION = "26.4.1"
 UPDATE_REPO = "mindzy007/kernel"
