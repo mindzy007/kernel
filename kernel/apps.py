@@ -15,7 +15,9 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
+import webbrowser
 from urllib.parse import quote, unquote, urlparse
 
 NOWIN = 0x08000000
@@ -271,8 +273,28 @@ def _clean(v):
     return (v or "").strip().strip("\"'")
 
 
+PRERELEASE = re.compile(r"(?<![a-z])(alpha|beta|rc\d*|preview|pre|prerelease|nightly|canary|insider|snapshot|dev)(?![a-z])", re.I)
+
+
+def _is_prerelease(v):
+    return bool(PRERELEASE.search(v or ""))
+
+
 def _version_key(v):
-    return [int(x) if x.isdigit() else 0 for x in re.split(r"[.\-+_]", v)]
+    key = [int(x) if x.isdigit() else 0 for x in re.split(r"[.\-+_]", v)]
+    while key and key[-1] == 0:
+        key.pop()
+    return key
+
+
+def _stable_version(pkg_id):
+    """The newest version winget lists for a package that is not an alpha, beta, rc, preview or nightly."""
+    rc, text = winget(["show", "--id", pkg_id, "-e", "--versions", "--source", "winget", "--accept-source-agreements"])
+    if rc != 0:
+        return ""
+    found = [m.group(1) for m in re.finditer(r"^\s*(\d[\w.+\-]*)\s*$", text, re.M)]
+    stable = [v for v in found if not _is_prerelease(v)]
+    return max(stable, key=_version_key) if stable else ""
 
 
 def _github_manifest(pkg_id):
@@ -296,6 +318,7 @@ def _github_manifest(pkg_id):
         dirs = [e["name"] for e in entries if e["type"] == "dir"]
         if not dirs:
             return {}
+        dirs = [d for d in dirs if not _is_prerelease(d)] or dirs
         path += "/" + max(dirs, key=_version_key)
     else:
         return {}
@@ -514,14 +537,20 @@ def show(pkg_id):
         return latest
     if pkg_id in NO_WINGET:
         return {}
-    rc, text = winget(["show", "--id", pkg_id, "-e", "--source", "winget",
-                       "--accept-source-agreements"]) if winget_path() else (1, "")
+    show_args = ["show", "--id", pkg_id, "-e", "--source", "winget", "--accept-source-agreements"]
+    rc, text = winget(show_args) if winget_path() else (1, "")
     if rc != 0:
         return _github_manifest(pkg_id)
 
     def grab(pattern):
         m = re.search(pattern, text, re.I | re.M)
         return m.group(1) if m else None
+    if _is_prerelease(grab(r"^Version:\s*(\S+)")):
+        stable = _stable_version(pkg_id)
+        if stable:
+            rc2, text2 = winget(show_args + ["--version", stable])
+            if rc2 == 0:
+                text = text2
     return {
         "url": _clean(grab(r"Installer Url:\s*(\S+)")) or None,
         "version": _clean(grab(r"^Version:\s*(\S+)")) or None,
@@ -699,12 +728,28 @@ def fetch_file(url, dest_dir, sha, kind, job):
         job.fail_msg = "Blocked: a redirect left HTTPS"
         job.log(f"   Blocked a redirect to a non-HTTPS address: {ex}")
         return False
+    except urllib.error.HTTPError as ex:
+        job.link_dead = ex.code
+        job.fail_msg = f"Download link not available (HTTP {ex.code})"
+        job.log(f"   The publisher's server answered HTTP {ex.code} for {urlparse(url).hostname}")
+        return False
     finally:
         if not ok and os.path.exists(part):
             try:
                 os.remove(part)
             except OSError:
                 pass
+
+
+DOWNLOAD_PAGES = {"TechPowerUp.GPU-Z": "https://www.techpowerup.com/download/techpowerup-gpu-z/"}
+
+
+def download_page(pkg_id, data):
+    page = DOWNLOAD_PAGES.get(pkg_id) or data.get("home")
+    if not page:
+        domain = next((d for _, _, i, d in CATALOG if i == pkg_id), "")
+        page = f"https://{domain}" if domain else ""
+    return page if page.lower().startswith("https://") else ""
 
 
 def download(pkg_id, dest, job):
@@ -714,7 +759,13 @@ def download(pkg_id, dest, job):
         return False
     if info.get("url"):
         job.log(f"Downloading {pkg_id} from {urlparse(info['url']).hostname}")
-        return fetch_file(info["url"], dest, info.get("sha"), info.get("type"), job)
+        ok = fetch_file(info["url"], dest, info.get("sha"), info.get("type"), job)
+        if not ok and getattr(job, "link_dead", 0) and not job.cancelled:
+            page = download_page(pkg_id, info)
+            if page:
+                job.log(f"   Opening the publisher's download page instead: {page}")
+                webbrowser.open(page)
+        return ok
     job.log(f"No direct URL for {pkg_id}, using winget download")
     rc, text = winget(["download", "--id", pkg_id, "-e", "-d", dest,
                        "--accept-package-agreements"] + COMMON, job)

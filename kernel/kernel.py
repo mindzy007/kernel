@@ -191,7 +191,88 @@ def glyph_icon(ch, size=20, on_color=TEXT):
     return icon
 
 
-BUTTON_ICONS = {"Download": "download", "Repair": "repair"}
+WRENCH_SVG = (576, 512, "M509.4 98.6c7.6-7.6 20.3-5.7 24.1 4.3 6.8 17.7 10.5 37 10.5 57.1 0 88.4-71.6 160-160 160-17.5 0-34.4-2.8-50.2-8L146.9 498.9c-28.1 28.1-73.7 28.1-101.8 0s-28.1-73.7 0-101.8L232 210.2c-5.2-15.8-8-32.6-8-50.2 0-88.4 71.6-160 160-160 20.1 0 39.4 3.7 57.1 10.5 10 3.8 11.8 16.5 4.3 24.1l-88.7 88.7c-3 3-4.7 7.1-4.7 11.3l0 41.4c0 8.8 7.2 16 16 16l41.4 0c4.2 0 8.3-1.7 11.3-4.7l88.7-88.7z")
+
+
+# Font Awesome Free 6.7.2 "down-long" (solid), CC BY 4.0, https://fontawesome.com/license/free
+DOWN_LONG_SVG = (320, 512, "M2 334.5c-3.8 8.8-2 19 4.6 26l136 144c4.5 4.8 10.8 7.5 17.4 7.5s12.9-2.7 17.4-7.5l136-144c6.6-7 8.4-17.2 4.6-26s-12.5-14.5-22-14.5l-72 0 0-288c0-17.7-14.3-32-32-32L128 0C110.3 0 96 14.3 96 32l0 288-72 0c-9.6 0-18.2 5.7-22 14.5z")
+
+
+def svg_icon(svg, size=20, color=TEXT):
+    """A single-path SVG as a QIcon, fitted and centred with the same padding as glyph_icon."""
+    w, h, d = svg
+    side = size * 2
+    k = (side - 8) / max(w, h)
+    pm = QPixmap(side, side)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.translate((side - w * k) / 2, (side - h * k) / 2)
+    p.scale(k, k)
+    p.fillPath(svg_path(d), QColor(color))
+    p.end()
+    return QIcon(pm)
+
+
+def svg_path(d):
+    """A QPainterPath from SVG path data (M L H V C S Z, absolute or relative)."""
+    path = QPainterPath()
+    path.setFillRule(Qt.WindingFill)
+    tokens = re.findall(r"[MmLlHhVvCcSsZz]|-?\d*\.?\d+(?:e-?\d+)?", d)
+    i, cmd = 0, ""
+    cur = start = QPointF(0, 0)
+    last_ctrl = None
+
+    def num():
+        nonlocal i
+        i += 1
+        return float(tokens[i - 1])
+
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+            if cmd in "Zz":
+                path.closeSubpath()
+                cur = start
+                last_ctrl = None
+                continue
+        rel = cmd.islower()
+        c = cmd.upper()
+        ox, oy = (cur.x(), cur.y()) if rel else (0.0, 0.0)
+        if c == "M":
+            cur = start = QPointF(ox + num(), oy + num())
+            path.moveTo(cur)
+            cmd = "l" if rel else "L"
+            last_ctrl = None
+        elif c == "L":
+            cur = QPointF(ox + num(), oy + num())
+            path.lineTo(cur)
+            last_ctrl = None
+        elif c == "H":
+            cur = QPointF(ox + num(), cur.y())
+            path.lineTo(cur)
+            last_ctrl = None
+        elif c == "V":
+            cur = QPointF(cur.x(), oy + num())
+            path.lineTo(cur)
+            last_ctrl = None
+        elif c == "C":
+            c1 = QPointF(ox + num(), oy + num())
+            c2 = QPointF(ox + num(), oy + num())
+            end = QPointF(ox + num(), oy + num())
+            path.cubicTo(c1, c2, end)
+            cur, last_ctrl = end, c2
+        elif c == "S":
+            c1 = QPointF(2 * cur.x() - last_ctrl.x(), 2 * cur.y() - last_ctrl.y()) if last_ctrl else cur
+            c2 = QPointF(ox + num(), oy + num())
+            end = QPointF(ox + num(), oy + num())
+            path.cubicTo(c1, c2, end)
+            cur, last_ctrl = end, c2
+    return path
+
+
+BUTTON_ICONS = {"Download": "download", "Repair": "repair", "Install": "install"}
 BUTTON_ICON_CACHE = {}
 
 
@@ -218,12 +299,19 @@ def draw_button_icon(p, name, rect, color):
         path.lineTo(4.5, 19.5)
         path.lineTo(19.5, 19.5)
         path.lineTo(19.5, 15.5)
+    elif name == "install":
+        path.addRoundedRect(QRectF(4, 4, 16, 16), 3.6, 3.6)
+        path.moveTo(12, 8)
+        path.lineTo(12, 14.6)
+        path.moveTo(8.9, 11.7)
+        path.lineTo(12, 14.8)
+        path.lineTo(15.1, 11.7)
     elif name == "repair":
-        head = QRectF(9.5, 2.5, 12, 12)
-        path.arcMoveTo(head, 78)
-        path.arcTo(head, 78, 294)
-        path.moveTo(11.9, 12.1)
-        path.lineTo(4.2, 19.8)
+        w, h, d = WRENCH_SVG
+        k = 20.0 / w
+        path = QTransform().translate((24 - w * k) / 2, (24 - h * k) / 2).scale(k, k).map(svg_path(d))
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
     p.drawPath(path)
     p.restore()
 
@@ -1213,6 +1301,37 @@ class Button(AnimButton):
         self.setIconSize(QSize(18, 18))
         self._enable = 1.0 if self.isEnabled() else 0.0
         self.a_enable = QPropertyAnimation(self, b"enableMix", self)
+        self._swap, self._prev = 1.0, None
+        self.a_swap = QVariantAnimation(self)
+        self.a_swap.setDuration(190)
+        self.a_swap.setStartValue(0.0)
+        self.a_swap.setEndValue(1.0)
+        self.a_swap.setEasingCurve(QEasingCurve.InOutSine)
+        self.a_swap.valueChanged.connect(self._set_swap)
+
+    def _set_swap(self, v):
+        self._swap = float(v)
+        self.update()
+
+    def _content_key(self):
+        return (self.text(), self.icon().cacheKey())
+
+    def _begin_swap(self, before):
+        if not hasattr(self, "a_swap") or not self.isVisible() or before == self._content_key():
+            return
+        if self.a_swap.state() != QAbstractAnimation.Running:
+            self._prev = (before[0], self._prev_icon)
+            self.a_swap.start()
+
+    def setText(self, text):
+        before, self._prev_icon = (self.text(), self.icon().cacheKey()), self.icon()
+        super().setText(text)
+        self._begin_swap(before)
+
+    def setIcon(self, icon):
+        before, self._prev_icon = (self.text(), self.icon().cacheKey()), self.icon()
+        super().setIcon(icon)
+        self._begin_swap(before)
 
     def get_enable(self):
         return self._enable
@@ -1277,22 +1396,32 @@ class Button(AnimButton):
         p.restore()
         p.setPen(QColor(*text))
         p.setFont(self.font())
-        label = self.text().strip()
         fm = QFontMetrics(self.font())
-        tw = fm.horizontalAdvance(label)
-        icon = self.icon()
-        if icon.isNull():
-            p.drawText(QRectF(self.rect()), Qt.AlignCenter, label)
-            return
-        iw = self.iconSize().width() + 8 if not icon.isNull() else 0
-        x = (self.width() - tw - iw) / 2
-        if not icon.isNull():
-            mode = QIcon.Normal
-            pm = icon.pixmap(self.iconSize(), mode, QIcon.On if lit else QIcon.Off)
+
+        def draw(label, icon, alpha):
+            if alpha <= 0.0:
+                return
+            p.setOpacity(alpha)
+            label = label.strip()
+            tw = fm.horizontalAdvance(label)
+            if icon is None or icon.isNull():
+                p.drawText(QRectF(self.rect()), Qt.AlignCenter, label)
+                return
+            iw = self.iconSize().width() + 8
+            x = (self.width() - tw - iw) / 2
+            pm = icon.pixmap(self.iconSize(), QIcon.Normal, QIcon.On if lit else QIcon.Off)
             p.drawPixmap(QRectF(x, (self.height() - self.iconSize().height()) / 2,
                                 self.iconSize().width(), self.iconSize().height()), pm, QRectF(pm.rect()))
-            x += iw
-        p.drawText(QRectF(x, 0, tw + 2, self.height()), Qt.AlignVCenter | Qt.AlignLeft, label)
+            p.drawText(QRectF(x + iw, 0, tw + 2, self.height()), Qt.AlignVCenter | Qt.AlignLeft, label)
+
+        t = self._swap
+        if t < 1.0 and self._prev is not None:
+            if t < 0.5:
+                draw(self._prev[0], self._prev[1], 1.0 - t * 2)
+            else:
+                draw(self.text(), self.icon(), t * 2 - 1.0)
+        else:
+            draw(self.text(), self.icon(), 1.0)
 
 
 class NavButton(AnimButton):
@@ -1703,6 +1832,46 @@ class WindowState:
 class WINDOWPOS(ctypes.Structure):
     _fields_ = [("hwnd", wintypes.HWND), ("hwndInsertAfter", wintypes.HWND), ("x", ctypes.c_int),
                 ("y", ctypes.c_int), ("cx", ctypes.c_int), ("cy", ctypes.c_int), ("flags", wintypes.UINT)]
+
+
+class CountBadge(QWidget):
+    """iOS style red count badge that sits on the top right corner of another widget."""
+    H = 20
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.text = ""
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def badge_font(self):
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setWeight(QFont.Bold)
+        return f
+
+    def set_count(self, n):
+        self.text = "" if n <= 0 else "99+" if n > 99 else str(n)
+        width = QFontMetrics(self.badge_font()).horizontalAdvance(self.text) + 11
+        self.resize(max(self.H, width), self.H)
+        self.setVisible(n > 0)
+        self.update()
+
+    def attach(self, target):
+        """Centre the badge just inside the target's top right corner, so it overlaps the edge."""
+        g = target.geometry()
+        self.move(g.x() + g.width() - self.width() + 7, g.y() - 7)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ff3b30"))
+        p.drawRoundedRect(QRectF(self.rect()), self.H / 2, self.H / 2)
+        p.setPen(QColor("#ffffff"))
+        p.setFont(self.badge_font())
+        p.drawText(self.rect(), Qt.AlignCenter, self.text)
+        p.end()
 
 
 class HoverFrame(QFrame):
@@ -3120,6 +3289,8 @@ class ActionRow(Row):
         fm = QFontMetrics(button.font())
         icon_w = button.iconSize().width() + 8
         need = max(fm.horizontalAdvance(t) + (icon_w if t in BUTTON_ICONS else 0) for t in labels + ("Cancel", "Retry"))
+        if any(t in BUTTON_ICONS for t in labels):
+            need = max(need, fm.horizontalAdvance("Download") + icon_w)
         return max(ROW_ACTION_BUTTON_WIDTH, need + 24)
 
     def set_action_label(self, i, label, done):
@@ -6178,9 +6349,10 @@ class Kernel(QWidget):
         self.pill = Button("Downloads", "pill")
         self.pill.setParent(self)
         self.pill.setCheckable(True)
-        self.pill.setIcon(glyph_icon(GLYPH["downloads"], 18, TEXT))
+        self.pill.setIcon(svg_icon(DOWN_LONG_SVG, 18))
         self.pill.setCheckable(True)
         self.pill.clicked.connect(self.toggle_downloads)
+        self.badge = CountBadge(self)
         self.pill_tick = QTimer(self)
         self.pill_tick.setInterval(250)
         self.pill_tick.timeout.connect(self.refresh_pill_backdrop)
@@ -6221,6 +6393,7 @@ class Kernel(QWidget):
             for g in self.grips:
                 g.raise_()
         self.pill.raise_()
+        self.badge.raise_()
 
     def changeEvent(self, e):
         super().changeEvent(e)
@@ -6264,6 +6437,7 @@ class Kernel(QWidget):
         self.overlay.panel.setGeometry(w - 36 - pw, 89 + shift, pw, ph)
         self.pill.adjustSize()
         self.pill.move(w - 36 - self.pill.width(), 33 + shift)
+        self.badge.attach(self.pill)
         if hasattr(self, "titlebar"):
             self.titlebar.setGeometry(0, 0, w, TITLEBAR_H)
             self.softedge.setGeometry(0, 0, w, TITLEBAR_H + TITLEBAR_SOFT)
@@ -6296,9 +6470,12 @@ class Kernel(QWidget):
         if closing:
             start = self.overlay.graphicsEffect().opacity() if self.overlay.graphicsEffect() else 1.0
         else:
+            badge_shown = not self.badge.isHidden()
             self.pill.hide()
+            self.badge.hide()
             shot = self.grab()
             self.pill.show()
+            self.badge.setVisible(badge_shown)
             self.overlay.panel.bg = blurred(shot)
         self.place_overlay()
         self.pill.setChecked(True)
@@ -6340,10 +6517,8 @@ class Kernel(QWidget):
 
     def update_pill(self):
         active = [j for j in self.jobs.jobs if j.active and not getattr(j, "hidden", False)]
-        if active:
-            self.pill.setText(f"  Downloads · {len(active)}")
-        else:
-            self.pill.setText("  Downloads")
+        self.pill.setText("  Downloads")
+        self.badge.set_count(len(active))
         self.place_overlay()
 
     def keyPressEvent(self, e):
