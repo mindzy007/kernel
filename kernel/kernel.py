@@ -191,6 +191,58 @@ def glyph_icon(ch, size=20, on_color=TEXT):
     return icon
 
 
+BUTTON_ICONS = {"Download": "download", "Repair": "repair"}
+BUTTON_ICON_CACHE = {}
+
+
+def draw_button_icon(p, name, rect, color):
+    """Icons for action buttons, on the same 24x24 grid, stroke and round caps as the sidebar icons."""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    side = min(rect.width(), rect.height())
+    p.translate(rect.center().x() - side / 2, rect.center().y() - side / 2)
+    p.scale(side / 24.0, side / 24.0)
+    pen = QPen(color, 1.9)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    path = QPainterPath()
+    if name == "download":
+        path.moveTo(12, 3.5)
+        path.lineTo(12, 15)
+        path.moveTo(7.2, 10.4)
+        path.lineTo(12, 15.2)
+        path.lineTo(16.8, 10.4)
+        path.moveTo(4.5, 15.5)
+        path.lineTo(4.5, 19.5)
+        path.lineTo(19.5, 19.5)
+        path.lineTo(19.5, 15.5)
+    elif name == "repair":
+        head = QRectF(9.5, 2.5, 12, 12)
+        path.arcMoveTo(head, 78)
+        path.arcTo(head, 78, 294)
+        path.moveTo(11.9, 12.1)
+        path.lineTo(4.2, 19.8)
+    p.drawPath(path)
+    p.restore()
+
+
+def button_icon(label):
+    name = BUTTON_ICONS.get(label)
+    if name is None:
+        return QIcon()
+    if name not in BUTTON_ICON_CACHE:
+        size = 48
+        pm = QPixmap(size, size)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        draw_button_icon(p, name, QRectF(0, 0, size, size), QColor(240, 240, 240))
+        p.end()
+        BUTTON_ICON_CACHE[name] = QIcon(pm)
+    return BUTTON_ICON_CACHE[name]
+
+
 def clock_text():
     """The current time with seconds, in the PC's own regional format (12-hour with AM/PM or 24-hour)."""
     try:
@@ -3057,12 +3109,18 @@ class ActionRow(Row):
         for i, a in enumerate(actions):
             b = Button(a[0])
             b.setCursor(Qt.PointingHandCursor)
-            fm = QFontMetrics(b.font())
-            need = max(fm.horizontalAdvance(t) for t in (a[0], a[1], "Cancel", "Retry")) + 24
-            b.setFixedWidth(max(ROW_ACTION_BUTTON_WIDTH, need))
+            b.setIcon(button_icon(a[0]))
+            b.setFixedWidth(self.action_width(b, (a[0], a[1])))
             b.clicked.connect(lambda _=False, i=i: self.click(i))
             self.right.addWidget(b)
             self.buttons.append(b)
+
+    @staticmethod
+    def action_width(button, labels):
+        fm = QFontMetrics(button.font())
+        icon_w = button.iconSize().width() + 8
+        need = max(fm.horizontalAdvance(t) + (icon_w if t in BUTTON_ICONS else 0) for t in labels + ("Cancel", "Retry"))
+        return max(ROW_ACTION_BUTTON_WIDTH, need + 24)
 
     def set_action_label(self, i, label, done):
         """Swap an action's button text (and its done text) after the fact; safe to emit from any thread."""
@@ -3071,9 +3129,7 @@ class ActionRow(Row):
         _, _, kind, fn = self.actions[i]
         self.actions[i] = (label, done, kind, fn)
         b = self.buttons[i]
-        fm = QFontMetrics(b.font())
-        need = max(fm.horizontalAdvance(t) for t in (label, done, "Cancel", "Retry")) + 24
-        b.setFixedWidth(max(ROW_ACTION_BUTTON_WIDTH, need))
+        b.setFixedWidth(self.action_width(b, (label, done)))
         self.refresh()
 
     def set_info(self, version, size, url=""):
@@ -3125,11 +3181,13 @@ class ActionRow(Row):
     def refresh(self):
         for (label, done, _, _), b, job in zip(self.actions, self.buttons, self.jobs):
             if job is None:
-                b.setText(label)
+                text = label
             elif job.active:
-                b.setText("Cancel")
+                text = "Cancel"
             else:
-                b.setText({"done": done, "cancelled": label}.get(job.state, "Retry"))
+                text = {"done": done, "cancelled": label}.get(job.state, "Retry")
+            b.setText(text)
+            b.setIcon(button_icon(text))
 
 
 class ElidedLabel(QLabel):
