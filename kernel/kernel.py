@@ -311,6 +311,28 @@ def button_icon(label):
     return BUTTON_ICON_CACHE[name]
 
 
+KNOWN_DOWNLOAD_EXTS = (".exe", ".msi", ".msix", ".msixbundle", ".appx", ".appxbundle", ".msu", ".zip", ".7z", ".iso")
+
+
+def fix_extension(path):
+    """Some download links end in a bare version number, which saves an installer Windows can't open. Read the
+    file's first bytes and add the right extension. Returns the path to use."""
+    if not path or not os.path.isfile(path) or path.lower().endswith(KNOWN_DOWNLOAD_EXTS):
+        return path
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if head.startswith(b"MZ"):
+        ext = ".exe"
+    elif head == bytes.fromhex("d0cf11e0a1b11ae1"):  # Windows Installer package
+        ext = ".msi"
+    elif head.startswith(b"PK\x03\x04"):
+        ext = ".zip"
+    else:
+        return path
+    os.replace(path, path + ext)
+    return path + ext
+
+
 def clock_text():
     """The current time with seconds, in the PC's own regional format (12-hour with AM/PM or 24-hour)."""
     try:
@@ -928,8 +950,8 @@ class AnimButton(QPushButton):
         self.a_cursor = QPropertyAnimation(self, b"cursorPosition", self)
         self.a_cursor.setDuration(100)
         self.a_cursor.setEasingCurve(QEasingCurve.OutCubic)
-        self.pressed.connect(lambda: self.go(self.a_press, 1.0, 120, QEasingCurve.OutCubic))
-        self.released.connect(lambda: self.go(self.a_press, 0.0, 280, QEasingCurve.OutCubic))
+        self.pressed.connect(lambda: self.go(self.a_press, 1.0, 70, QEasingCurve.OutCubic))
+        self.released.connect(lambda: self.go(self.a_press, 0.0, 180, QEasingCurve.OutCubic))
 
     def go(self, anim, end, ms, curve=QEasingCurve.OutCubic):
         anim.stop()
@@ -1262,6 +1284,20 @@ class LogView(QTextEdit):
         self.flash_copied()
 
 
+ICON_INK_CACHE = {}
+
+
+def icon_ink(icon):
+    """(left, width) of the icon's visible pixels as fractions of its box, so layout ignores blank margins."""
+    key = icon.cacheKey()
+    if key not in ICON_INK_CACHE:
+        img = icon.pixmap(QSize(48, 48)).toImage()
+        cols = [x for x in range(img.width()) if any(img.pixelColor(x, y).alpha() > 40 for y in range(img.height()))]
+        ICON_INK_CACHE[key] = ((cols[0] / img.width(), (cols[-1] + 1 - cols[0]) / img.width())
+                               if cols else (0.0, 1.0))
+    return ICON_INK_CACHE[key]
+
+
 class Button(AnimButton):
     KINDS = {
         "ghost": dict(base=(17, 17, 17), text=(240, 240, 240), size=15, weight=QFont.Normal,
@@ -1283,7 +1319,7 @@ class Button(AnimButton):
         self.a_enable = QPropertyAnimation(self, b"enableMix", self)
         self._swap, self._prev = 1.0, None
         self.a_swap = QVariantAnimation(self)
-        self.a_swap.setDuration(190)
+        self.a_swap.setDuration(260)
         self.a_swap.setStartValue(0.0)
         self.a_swap.setEndValue(1.0)
         self.a_swap.setEasingCurve(QEasingCurve.InOutSine)
@@ -1299,9 +1335,12 @@ class Button(AnimButton):
     def _begin_swap(self, before):
         if not hasattr(self, "a_swap") or not self.isVisible() or before == self._content_key():
             return
-        if self.a_swap.state() != QAbstractAnimation.Running:
-            self._prev = (before[0], self._prev_icon)
-            self.a_swap.start()
+        # setText and setIcon arrive back to back: keep the first "before". A later change restarts the swap.
+        if self.a_swap.state() == QAbstractAnimation.Running and self.a_swap.currentTime() == 0:
+            return
+        self.a_swap.stop()
+        self._prev, self._swap = (before[0], self._prev_icon), 0.0
+        self.a_swap.start()
 
     def setText(self, text):
         before, self._prev_icon = (self.text(), self.icon().cacheKey()), self.icon()
@@ -1373,7 +1412,6 @@ class Button(AnimButton):
         edge.addRoundedRect(line, k["r"], k["r"])
         p.setPen(QPen(QColor(255, 255, 255, 14), hair))
         p.drawPath(edge)
-        p.restore()
         p.setPen(QColor(*text))
         p.setFont(self.font())
         fm = QFontMetrics(self.font())
@@ -1383,25 +1421,28 @@ class Button(AnimButton):
                 return
             p.setOpacity(alpha)
             label = label.strip()
-            tw = fm.horizontalAdvance(label)
             if icon is None or icon.isNull():
                 p.drawText(QRectF(self.rect()), Qt.AlignCenter, label)
                 return
-            iw = self.iconSize().width() + 8
-            x = (self.width() - tw - iw) / 2
+            # centre what is actually visible: the icon's drawn pixels, the gap and the letters themselves
+            side, gap = self.iconSize().width(), 7
+            left, width = icon_ink(icon)
+            ink = fm.tightBoundingRect(label)
+            x = (self.width() - (width * side + gap + ink.width())) / 2
             pm = icon.pixmap(self.iconSize(), QIcon.Normal, QIcon.On if lit else QIcon.Off)
-            p.drawPixmap(QRectF(x, (self.height() - self.iconSize().height()) / 2,
-                                self.iconSize().width(), self.iconSize().height()), pm, QRectF(pm.rect()))
-            p.drawText(QRectF(x + iw, 0, tw + 2, self.height()), Qt.AlignVCenter | Qt.AlignLeft, label)
+            p.drawPixmap(QRectF(x - left * side, (self.height() - self.iconSize().height()) / 2,
+                                side, self.iconSize().height()), pm, QRectF(pm.rect()))
+            p.drawText(QRectF(x + width * side + gap - ink.x(), 0, ink.width() + ink.x() + 4, self.height()),
+                       Qt.AlignVCenter | Qt.AlignLeft, label)
 
+        # a plain fade: the old label leaves as the new one arrives, with only a short overlap
         t = self._swap
         if t < 1.0 and self._prev is not None:
-            if t < 0.5:
-                draw(self._prev[0], self._prev[1], 1.0 - t * 2)
-            else:
-                draw(self.text(), self.icon(), t * 2 - 1.0)
+            draw(self._prev[0], self._prev[1], max(0.0, 1.0 - t / 0.55))
+            draw(self.text(), self.icon(), max(0.0, (t - 0.35) / 0.65))
         else:
             draw(self.text(), self.icon(), 1.0)
+        p.restore()
 
 
 class NavButton(AnimButton):
@@ -1917,6 +1958,12 @@ class CountBadge(QWidget):
         shape = QPainterPath()
         shape.addRoundedRect(r, self.H / 2, self.H / 2)
         p.fillPath(shape, QColor("#ff3b30"))
+        hair = 1.0 / dpr
+        edge = QPainterPath()
+        inner = r.adjusted(hair / 2, hair / 2, -hair / 2, -hair / 2)
+        edge.addRoundedRect(inner, inner.height() / 2, inner.height() / 2)
+        p.setPen(QPen(QColor(255, 255, 255, 56), hair))
+        p.drawPath(edge)
         p.setClipPath(shape)
         p.setPen(QColor("#ffffff"))
         p.setFont(self.badge_font())
@@ -7584,7 +7631,11 @@ class Kernel(QWidget):
 
     def app_actions(self, pkg_id):
         def dl(job):
-            return apps.download(pkg_id, self.cfg.download_dir, job)
+            result = apps.download(pkg_id, self.cfg.download_dir, job)
+            path = fix_extension(job.path)
+            if path != job.path:
+                job.update(path=path)
+            return result
         return [("Download", "Download", "download", dl)]
 
     def detect_vcredists(self, row):
