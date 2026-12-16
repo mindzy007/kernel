@@ -194,24 +194,8 @@ def glyph_icon(ch, size=20, on_color=TEXT):
 WRENCH_SVG = (576, 512, "M509.4 98.6c7.6-7.6 20.3-5.7 24.1 4.3 6.8 17.7 10.5 37 10.5 57.1 0 88.4-71.6 160-160 160-17.5 0-34.4-2.8-50.2-8L146.9 498.9c-28.1 28.1-73.7 28.1-101.8 0s-28.1-73.7 0-101.8L232 210.2c-5.2-15.8-8-32.6-8-50.2 0-88.4 71.6-160 160-160 20.1 0 39.4 3.7 57.1 10.5 10 3.8 11.8 16.5 4.3 24.1l-88.7 88.7c-3 3-4.7 7.1-4.7 11.3l0 41.4c0 8.8 7.2 16 16 16l41.4 0c4.2 0 8.3-1.7 11.3-4.7l88.7-88.7z")
 
 
-# Font Awesome Free 6.7.2 "down-long" (solid), CC BY 4.0, https://fontawesome.com/license/free
-DOWN_LONG_SVG = (320, 512, "M2 334.5c-3.8 8.8-2 19 4.6 26l136 144c4.5 4.8 10.8 7.5 17.4 7.5s12.9-2.7 17.4-7.5l136-144c6.6-7 8.4-17.2 4.6-26s-12.5-14.5-22-14.5l-72 0 0-288c0-17.7-14.3-32-32-32L128 0C110.3 0 96 14.3 96 32l0 288-72 0c-9.6 0-18.2 5.7-22 14.5z")
-
-
-def svg_icon(svg, size=20, color=TEXT):
-    """A single-path SVG as a QIcon, fitted and centred with the same padding as glyph_icon."""
-    w, h, d = svg
-    side = size * 2
-    k = (side - 8) / max(w, h)
-    pm = QPixmap(side, side)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.translate((side - w * k) / 2, (side - h * k) / 2)
-    p.scale(k, k)
-    p.fillPath(svg_path(d), QColor(color))
-    p.end()
-    return QIcon(pm)
+# Font Awesome Free 6.7.2 "download" (solid), CC BY 4.0, https://fontawesome.com/license/free
+DOWNLOAD_SVG = (512, 512, "M288 32c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 242.7-73.4-73.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l128 128c12.5 12.5 32.8 12.5 45.3 0l128-128c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L288 274.7 288 32zM64 352c-35.3 0-64 28.7-64 64l0 32c0 35.3 28.7 64 64 64l384 0c35.3 0 64-28.7 64-64l0-32c0-35.3-28.7-64-64-64l-101.5 0-45.3 45.3c-25 25-65.5 25-90.5 0L165.5 352 64 352zm368 56c13.3 0 24 10.7 24 24s-10.7 24-24 24-24-10.7-24-24 10.7-24 24-24z")
 
 
 def svg_path(d):
@@ -290,15 +274,11 @@ def draw_button_icon(p, name, rect, color):
     p.setBrush(Qt.NoBrush)
     path = QPainterPath()
     if name == "download":
-        path.moveTo(12, 3.5)
-        path.lineTo(12, 15)
-        path.moveTo(7.2, 10.4)
-        path.lineTo(12, 15.2)
-        path.lineTo(16.8, 10.4)
-        path.moveTo(4.5, 15.5)
-        path.lineTo(4.5, 19.5)
-        path.lineTo(19.5, 19.5)
-        path.lineTo(19.5, 15.5)
+        w, h, d = DOWNLOAD_SVG
+        k = 17.0 / w
+        path = QTransform().translate((24 - w * k) / 2, (24 - h * k) / 2).scale(k, k).map(svg_path(d))
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
     elif name == "install":
         path.addRoundedRect(QRectF(4, 4, 16, 16), 3.6, 3.6)
         path.moveTo(12, 8)
@@ -1835,42 +1815,124 @@ class WINDOWPOS(ctypes.Structure):
 
 
 class CountBadge(QWidget):
-    """iOS style red count badge that sits on the top right corner of another widget."""
+    """iOS style red count badge on the top right corner of another widget. It springs in, cross-fades its
+    number when the count changes, and shrinks away at zero."""
     H = 20
+    PAD = 10      # spare room around the badge so the overshoot is never clipped
+    SS = 4        # drawn this many times larger then scaled down, for smooth edges
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.text = ""
+        self.count = 0
+        self.text = self.old_text = ""
+        self.scale, self.alpha, self.bw, self.roll, self.up = 0.0, 0.0, float(self.H), 1.0, 1
+        self.step = None
+        self.anim = QVariantAnimation(self)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.valueChanged.connect(self.tick)
+        self.anim.finished.connect(self.done)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.resize(44 + 2 * self.PAD, self.H + 2 * self.PAD)
         self.hide()
 
     def badge_font(self):
         f = QFont(self.font())
         f.setPixelSize(12)
         f.setWeight(QFont.Bold)
+        f.setHintingPreference(QFont.PreferNoHinting)
         return f
 
     def set_count(self, n):
-        self.text = "" if n <= 0 else "99+" if n > 99 else str(n)
-        width = QFontMetrics(self.badge_font()).horizontalAdvance(self.text) + 11
-        self.resize(max(self.H, width), self.H)
-        self.setVisible(n > 0)
-        self.update()
+        n = max(n, 0)
+        if n == self.count:
+            return
+        old, self.count = self.count, n
+        self.anim.stop()
+        s0, a0, w0 = self.scale, self.alpha, self.bw
+        if n == 0:
+            def step(t):
+                e = t * t
+                self.scale, self.alpha = s0 + (0.3 - s0) * e, a0 * (1 - e)
+            self.run(step, 200)
+            return
+        self.old_text, self.text = self.text, "99+" if n > 99 else str(n)
+        self.up = 1 if n > old else -1
+        width = max(self.H, QFontMetricsF(self.badge_font()).horizontalAdvance(self.text) + 11)
+        appearing = old == 0
+        rolling = not appearing and self.text != self.old_text
+        if appearing:
+            w0 = self.bw = width
+        self.roll = 0.0 if rolling else 1.0
+        spring = QEasingCurve(QEasingCurve.OutBack)
+        spring.setOvershoot(2.6)
+        smooth = QEasingCurve(QEasingCurve.OutCubic)
+        glide = QEasingCurve(QEasingCurve.InOutSine)
+
+        def step(t):
+            if appearing:
+                self.scale = s0 + (1 - s0) * spring.valueForProgress(t)
+            else:
+                self.scale = s0 + (1 - s0) * smooth.valueForProgress(t)  # stays at 1 unless mid-entrance
+            self.alpha = a0 + (1 - a0) * min(1.0, t * 3)
+            e = glide.valueForProgress(t)
+            self.bw = w0 + (width - w0) * e
+            if rolling:
+                self.roll = e
+        self.show()
+        self.run(step, 420)
+
+    def run(self, step, ms):
+        self.step = step
+        self.anim.setDuration(ms)
+        self.anim.start()
+
+    def tick(self, v):
+        if self.step:
+            self.step(float(v))
+            self.update()
+
+    def done(self):
+        if self.count == 0:
+            self.scale = self.alpha = 0.0
+            self.hide()
 
     def attach(self, target):
-        """Centre the badge just inside the target's top right corner, so it overlaps the edge."""
+        """Anchor the badge's right edge just past the target's top right corner; wider counts grow leftwards."""
         g = target.geometry()
-        self.move(g.x() + g.width() - self.width() + 7, g.y() - 7)
+        self.move(g.x() + g.width() + 7 + self.PAD - self.width(), g.y() - 7 - self.PAD)
 
     def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#ff3b30"))
-        p.drawRoundedRect(QRectF(self.rect()), self.H / 2, self.H / 2)
+        dpr = self.devicePixelRatioF()
+        out = QSize(round(self.width() * dpr), round(self.height() * dpr))
+        img = QImage(out * self.SS, QImage.Format_ARGB32_Premultiplied)
+        img.fill(Qt.transparent)
+        p = QPainter(img)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.scale(dpr * self.SS, dpr * self.SS)
+        r = QRectF(self.width() - self.PAD - self.bw, self.PAD, self.bw, self.H)
+        p.translate(r.center())
+        p.scale(self.scale, self.scale)
+        p.translate(-r.center())
+        shape = QPainterPath()
+        shape.addRoundedRect(r, self.H / 2, self.H / 2)
+        p.fillPath(shape, QColor("#ff3b30"))
+        p.setClipPath(shape)
         p.setPen(QColor("#ffffff"))
         p.setFont(self.badge_font())
-        p.drawText(self.rect(), Qt.AlignCenter, self.text)
+        slide = self.H * 0.4
+        if self.roll < 1.0:
+            # the old number is mostly gone before the new one is strong, so the two never read as a smudge
+            p.setOpacity(max(0.0, 1.0 - self.roll / 0.65))
+            p.drawText(r.translated(0, -self.up * slide * self.roll), Qt.AlignCenter, self.old_text)
+            p.setOpacity(max(0.0, (self.roll - 0.35) / 0.65))
+        p.drawText(r.translated(0, self.up * slide * (1.0 - self.roll)), Qt.AlignCenter, self.text)
+        p.end()
+        img = img.scaled(out, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        img.setDevicePixelRatio(dpr)
+        p = QPainter(self)
+        p.setOpacity(self.alpha)
+        p.drawImage(QPointF(0, 0), img)
         p.end()
 
 
@@ -6349,7 +6411,7 @@ class Kernel(QWidget):
         self.pill = Button("Downloads", "pill")
         self.pill.setParent(self)
         self.pill.setCheckable(True)
-        self.pill.setIcon(svg_icon(DOWN_LONG_SVG, 18))
+        self.pill.setIcon(glyph_icon(GLYPH["downloads"], 18, TEXT))
         self.pill.setCheckable(True)
         self.pill.clicked.connect(self.toggle_downloads)
         self.badge = CountBadge(self)
