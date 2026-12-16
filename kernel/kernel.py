@@ -2904,34 +2904,44 @@ class CopyPop(QWidget):
         p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
 
 
-class SourceLink(PathChip):
-    """The download URL in the same chip as the folder paths. Clicking it copies the URL and the 'Copied' bubble
-    pops up. The chip brightens slightly on hover; its text stays the same colour. Its width is set by its
-    SourceLine (a share of the row), and the URL is shown from its start as far as it fits."""
-    TEXT_LIFT = 0
+def site_name(url):
+    host = (urlsplit(url).hostname or "").lower()
+    parts = host.split(".")
+    if len(parts) > 2:
+        keep = 3 if len(parts[-1]) == 2 and parts[-2] in ("co", "com", "org", "net", "gov", "edu", "ac") else 2
+        parts = parts[-keep:]
+    return ".".join(parts) or url
 
-    LABEL = "Direct Source:"
-    LABEL_GAP = 6
+
+class SourceLink(PathChip):
+    """The download source as a small pill: a globe icon and the site's name. Clicking it copies the full URL and
+    the 'Copied' bubble pops up. The pill and its text brighten slightly on hover. Its width fits its text."""
+    TEXT_LIFT = 0
+    ICON = 14
+    ICON_GAP = 7
+    HOVER_LIFT = 50
 
     def __init__(self):
         super().__init__("")
-        self.url = ""
-        self.label = self.LABEL
-        self.label_w = QFontMetrics(self.bold).horizontalAdvance(self.label)
+        self.url = self.site = ""
 
     def set_url(self, url):
         self.url = self.path = url
+        self.site = site_name(url)
+        self.updateGeometry()
+        line = self.parentWidget()
+        if line is not None and hasattr(line, "relayout"):
+            line.relayout()
         self.update()
 
     def natural_width(self):
-        return 300  # only a starting size: the SourceLine sets the real width
+        return self.PAD * 2 + self.ICON + self.ICON_GAP + self.fm.horizontalAdvance(self.site) + 2
 
     def box_width(self, text_w):
         return self.width()
 
     def shorten(self, fm, room):
-        """The URL from its start, as many characters as fit, with '…' where it is cut off."""
-        return fm.elidedText(self.url, Qt.ElideRight, room)
+        return fm.elidedText(self.site, Qt.ElideRight, room)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -2942,20 +2952,29 @@ class SourceLink(PathChip):
         r = device_snap(self, QRectF(0, 0, self.width(), self.height()))
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + HOVER_WASH * h)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + HOVER_WASH * h)), 1.0 / self.devicePixelRatioF()))
-        p.drawRoundedRect(r, 8, 8)
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        tone = 150 + int(self.HOVER_LIFT * h)
+        color = QColor(tone, tone, tone)
+        d = float(self.ICON)
+        icon = QRectF(self.PAD, (self.height() - d) / 2, d, d).adjusted(0.65, 0.65, -0.65, -0.65)
+        pen = QPen(color, 1.3)
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(icon)
+        meridian = QRectF(0, 0, icon.width() * 0.46, icon.height())
+        meridian.moveCenter(icon.center())
+        p.drawEllipse(meridian)
+        p.drawLine(QPointF(icon.left(), icon.center().y()), QPointF(icon.right(), icon.center().y()))
+        x = self.PAD + d + self.ICON_GAP
+        room = self.width() - x - self.PAD + 2
+        text = self.site
+        if fm.horizontalAdvance(text) > room:
+            text = self.shorten(fm, max(room, 10))
         baseline = (self.height() - fm.height()) // 2 + fm.ascent()
         p.setFont(self.bold)
-        p.setPen(QColor(176, 176, 176))
-        p.drawText(int(self.PAD), baseline, self.label)
-        x = self.PAD + self.label_w + self.LABEL_GAP
-        room = self.width() - x - (self.PAD - 3)
-        if room > 20:
-            text = self.url
-            if fm.horizontalAdvance(text) > room + 2:
-                text = self.shorten(fm, room)
-            p.setFont(self.font())
-            p.setPen(QColor(138, 138, 138))
-            p.drawText(int(x), baseline, text)
+        p.setPen(color)
+        p.drawText(int(x), baseline, text)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
@@ -2974,7 +2993,6 @@ class SourceLink(PathChip):
 
 
 INFO_COLUMN = 180   # least width of the version-and-size column
-SOURCE_WIDTH = 0.45  # the URL chip is this share of the row's width
 
 
 class SourceLine(QWidget):
@@ -3003,7 +3021,7 @@ class SourceLine(QWidget):
         h, info = SourceLink.H, ActionRow.info_w
         self.sub.setGeometry(0, 0, info, h)
         room = max(0, self.width() - info)
-        self.chip.setGeometry(info, 0, min(int(self.row.width() * SOURCE_WIDTH), room), h)
+        self.chip.setGeometry(info, 0, min(self.chip.natural_width(), room), h)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
