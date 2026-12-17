@@ -5584,10 +5584,11 @@ def elide_keep_tail(metrics, text, tail, width):
 
 
 class ComboItemDelegate(QStyledItemDelegate):
-    """Dropdown rows drawn by hand: exact row sizes, and the same soft cursor glow as the buttons,
-    faded in and out per row. The current choice gets a flat fill that hovering never changes."""
+    """Dropdown rows drawn by hand: exact row sizes and a soft light wash faded in and out per row.
+    The current choice gets a flat fill that hovering never changes."""
     ROW, GAP = 36, 5
     SELECTED_FILL = 32
+    HOVER_FILL = 16
     FADE_IN_MS, FADE_OUT_MS = 220, 320
 
     def __init__(self, combo):
@@ -5669,8 +5670,7 @@ class ComboItemDelegate(QStyledItemDelegate):
             s = self.strength.get(index.row(), 0.0)
             if s > 0.0:
                 eased = (1.0 - math.cos(math.pi * s)) / 2.0
-                p.fillPath(path, QColor(255, 255, 255, int(7 * eased)))
-                draw_spotlight(p, path, rect, self.cursor, eased, 105, DROPDOWN_GLOW)
+                p.fillPath(path, QColor(255, 255, 255, int(self.HOVER_FILL * eased)))
         font = QFont(QApplication.font())
         font.setFamily(option.font.family())
         font.setWeight(option.font.weight())
