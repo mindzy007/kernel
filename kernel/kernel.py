@@ -3534,7 +3534,10 @@ class CopyPop(QWidget):
         f = QFont(self.font())
         f.setPixelSize(12)
         f.setWeight(QFont.Medium)
+        f.setStyleStrategy(QFont.PreferAntialias | QFont.NoSubpixelAntialias)
+        f.setHintingPreference(QFont.PreferNoHinting)
         self.setFont(f)
+        self.type = f   # kept separately: the stylesheet can replace the widget's own font
         self.text = text
         self.o = 0.0
         self.blur = None
@@ -3585,10 +3588,14 @@ class CopyPop(QWidget):
         self.show()
         self.anim.start()
 
+    def transform(self, p):
+        """Hook for subclasses that scale the bubble."""
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
         p.setOpacity(max(0.0, min(1.0, self.o)))
+        self.transform(p)
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, QRectF(self.rect()))
         path = QPainterPath()
@@ -3607,18 +3614,21 @@ class CopyPop(QWidget):
         p.setClipping(False)
         p.setPen(QPen(QColor(255, 255, 255, 26), hair))
         p.drawPath(edge)
-        p.setPen(QColor(235, 235, 235))
-        p.setFont(self.font())
-        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
+        # The letters are filled as shapes, so they scale smoothly and are anti-aliased the same way on every frame.
+        # Centred on the width of the text and the height of its capitals.
+        fm = QFontMetricsF(self.type)
+        words = QPainterPath()
+        words.addText(QPointF((self.width() - fm.horizontalAdvance(self.text)) / 2,
+                              (self.height() + fm.capHeight()) / 2), self.type, self.text)
+        p.fillPath(words, QColor(235, 235, 235))
 
 
 class HoverTip(CopyPop):
-    IN_MS, OUT_MS = 220, 140
+    below = False   # flipped under the cursor when there is no room above
 
     def __init__(self, parent, text):
         super().__init__(parent, text)
         self.fade = QVariantAnimation(self)
-        self.fade.setEasingCurve(QEasingCurve.InOutSine)
         self.fade.valueChanged.connect(self._set_level)
         self.fade.finished.connect(self._settled)
 
@@ -3630,8 +3640,18 @@ class HoverTip(CopyPop):
         if self.o <= 0.001:
             self.hide()
 
+    def transform(self, p):
+        # same zoom as the dropdowns, growing out of the edge nearest the cursor
+        zoom = FluentCombo.ZOOM_FROM + (1.0 - FluentCombo.ZOOM_FROM) * self.o
+        x, y = self.width() / 2, 0 if self.below else self.height()
+        p.translate(x, y)
+        p.scale(zoom, zoom)
+        p.translate(-x, -y)
+
     def _fade_to(self, end, ms):
         self.fade.stop()
+        self.fade.setEasingCurve(bezier_curve(0.16, 1.0, 0.3, 1.0) if end > self.o
+                                 else bezier_curve(0.4, 0.0, 0.2, 1.0))
         self.fade.setDuration(ms)
         self.fade.setStartValue(self.o)
         self.fade.setEndValue(end)
@@ -3643,8 +3663,10 @@ class HoverTip(CopyPop):
         at = content.mapFromGlobal(QPoint(gx, gy))
         x = max(8, min(at.x() - w // 2, content.width() - w - 8))
         y = at.y() - h - 20
+        self.below = False
         if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
             y = at.y() + 22
+            self.below = True
         self.base = QPoint(x, y)
         self.src = win.mapFromGlobal(content.mapToGlobal(self.base))
         self.move(self.base)
@@ -3658,11 +3680,11 @@ class HoverTip(CopyPop):
         self.place(gx, gy)
         self.raise_()
         self.show()
-        self._fade_to(1.0, self.IN_MS)
+        self._fade_to(1.0, FluentCombo.FADE_IN_MS)
 
     def dismiss(self):
         if self.isVisible():
-            self._fade_to(0.0, self.OUT_MS)
+            self._fade_to(0.0, FluentCombo.FADE_OUT_MS)
 
 
 def site_name(url):
