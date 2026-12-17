@@ -79,10 +79,10 @@ QLineEdit#search {{ background: #141414; border: 1px solid #1d1d1d; border-radiu
                    padding: 13px 16px; font-size: 15px; selection-background-color: #444444; }}
 QLineEdit#search:focus {{ border-color: #4a4a4a; }}
 #row {{ background: transparent; border: none; border-radius: 14px; }}
-QPlainTextEdit, QTextEdit#logView {{ background: transparent; border: 1px solid {BORDER}; border-radius: 12px; padding: 12px;
+QPlainTextEdit, QTextEdit#logView {{ background: transparent; border: 1px solid transparent; padding: 12px;
                  font-family: 'Cascadia Mono', Consolas; font-size: 13px; color: #bdbdbd; }}
 QTextEdit#logView {{ padding: 10px; selection-background-color: #4a4a4a; selection-color: #ffffff; }}
-#metric {{ background: #101010; border: 1px solid {BORDER}; border-radius: 12px; }}
+#metric {{ background: transparent; border: none; }}
 #metricValue {{ font-size: 22px; font-weight: 500; }}
 #attention {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}
@@ -294,7 +294,7 @@ def button_icon(label):
         pm = QPixmap(size, size)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
-        draw_button_icon(p, name, QRectF(0, 0, size, size), QColor(240, 240, 240))
+        draw_button_icon(p, name, QRectF(0, 0, size, size), QColor(226, 226, 226))
         p.end()
         BUTTON_ICON_CACHE[name] = QIcon(pm)
     return BUTTON_ICON_CACHE[name]
@@ -852,6 +852,98 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
+CORNER_SMOOTHING = 0.6
+
+
+def squircle(rect, radius, smoothing=CORNER_SMOOTHING):
+    rect = QRectF(rect)
+    w, h = rect.width(), rect.height()
+    budget = min(w, h) / 2.0
+    r = max(0.0, min(float(radius), budget))
+    path = QPainterPath()
+    if r <= 0.0:
+        path.addRect(rect)
+        return path
+    s = max(0.0, min(smoothing, budget / r - 1.0))
+    if s <= 0.0:
+        path.addRoundedRect(rect, r, r)
+        return path
+    p = min((1.0 + s) * r, budget)
+    m = math.radians(90.0 * (1.0 - s))
+    arc = math.sin(m / 2.0) * r * math.sqrt(2.0)
+    alpha = (math.pi / 2.0 - m) / 2.0
+    c = r * math.tan(alpha / 2.0) * math.cos(math.radians(45.0 * s))
+    beta = math.radians(45.0 * s)
+    d = c * math.tan(beta)
+    b = (p - arc - c - d) / 3.0
+    a = 2.0 * b
+    k = 4.0 / 3.0 * math.tan(m / 4.0) * r
+    t1 = beta + m
+    p2 = (a + b + c, d)
+    p3 = (p2[0] + arc, p2[1] + arc)
+    local = (
+        ((a, 0.0), (a + b, 0.0), p2),
+        ((p2[0] + k * math.cos(beta), p2[1] + k * math.sin(beta)),
+         (p3[0] - k * math.cos(t1), p3[1] - k * math.sin(t1)), p3),
+        ((p3[0] + d, p3[1] + c), (p3[0] + d, p3[1] + b + c), (p3[0] + d, p3[1] + a + b + c)),
+    )
+    x0, y0, x1, y1 = rect.left(), rect.top(), rect.right(), rect.bottom()
+    starts = ((x1 - p, y0), (x1, y1 - p), (x0 + p, y1), (x0, y0 + p))
+    turns = (lambda x, y: (x, y), lambda x, y: (-y, x), lambda x, y: (-x, -y), lambda x, y: (y, -x))
+    path.moveTo(*starts[0])
+    for i in range(4):
+        sx, sy = starts[i]
+        for curve in local:
+            pts = [QPointF(sx + turns[i](x, y)[0], sy + turns[i](x, y)[1]) for x, y in curve]
+            path.cubicTo(*pts)
+        if i < 3:
+            path.lineTo(*starts[i + 1])
+    path.closeSubpath()
+    return path
+
+
+class SquircleOutline(QWidget):
+    def __init__(self, host, radius, color=BORDER):
+        super().__init__(host)
+        self.radius = radius
+        self.color = QColor(color)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        host.installEventFilter(self)
+        host._outline = self
+        self.setGeometry(host.rect())
+        self.raise_()
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Resize, QEvent.Show):
+            self.setGeometry(obj.rect())
+            self.raise_()
+        return False
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(self.color, 1))
+        p.drawPath(squircle(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self.radius - 0.5))
+
+
+class SquircleLineEdit(QLineEdit):
+    def __init__(self, radius=9, fill="#101010", border="#1d1d1d", focus_border="#4a4a4a"):
+        super().__init__()
+        self.radius = radius
+        self.fill, self.border, self.focus_border = QColor(fill), QColor(border), QColor(focus_border)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillPath(squircle(QRectF(self.rect()), self.radius), self.fill)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(self.focus_border if self.hasFocus() else self.border, 1))
+        p.drawPath(squircle(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self.radius - 0.5))
+        p.end()
+        super().paintEvent(e)
+
+
 def draw_spotlight(p, path, rect, center, strength, radius, alpha):
     """Hover highlight: a soft white wash over the whole shape (clipped to `path`), faded by `strength` (0..1).
     Buttons, the closed dropdown and the dropdown rows all use this so they share one highlight look.
@@ -1048,6 +1140,7 @@ class LogView(QTextEdit):
         super().__init__()
         self.setObjectName("logView")
         self.setAcceptRichText(False)
+        SquircleOutline(self, 12)
         self.copy_btn = Button("Copy")
         self.clear_btn = Button("Clear")
         for b in (self.copy_btn, self.clear_btn):
@@ -1171,7 +1264,7 @@ class LogView(QTextEdit):
                 r = self.box_rect(item)
                 if r is not None:
                     p.setBrush(QColor(255, 255, 255, int(HOVER_WASH * level)))
-                    p.drawRoundedRect(r, 14, 14)
+                    p.drawPath(squircle(r, 14))
         p.end()
         super().paintEvent(e)
         hints = []
@@ -1322,7 +1415,7 @@ def icon_ink(icon):
 
 class Button(AnimButton):
     KINDS = {
-        "ghost": dict(base=(17, 17, 17), text=(240, 240, 240), size=15, weight=QFont.Normal,
+        "ghost": dict(base=(17, 17, 17), text=(226, 226, 226), size=15, weight=QFont.Normal,
                       px=22, py=11, r=11, dis=(13, 13, 13), dis_text=(90, 90, 90)),
     }
     KINDS["pill"] = KINDS["ghost"]
@@ -1583,7 +1676,7 @@ class Button(AnimButton):
         on = self.isEnabled()
         lit = self.kind == "pill" and self.isChecked()
         if lit:
-            base, text = (52, 52, 52), (255, 255, 255)
+            base, text = (52, 52, 52), (226, 226, 226)
         else:
             base, text = k["base"], k["text"]
         # fade to the disabled colours rather than jumping, so the click flash is seen first
@@ -1596,7 +1689,7 @@ class Button(AnimButton):
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, r)
         path = QPainterPath()
-        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), k["r"], k["r"])
+        path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), k["r"]))
         p.save()
         self.squish(p)
         if self.kind == "pill" and self.backdrop and not lit and on:
@@ -1612,10 +1705,10 @@ class Button(AnimButton):
             self.paint_progress(p, path, r)
         if on and not lit:
             inner = QPainterPath()
-            inner.addRoundedRect(r.adjusted(1, 1, -1, -1), k["r"] - 1, k["r"] - 1)
+            inner.addPath(squircle(r.adjusted(1, 1, -1, -1), k["r"] - 1))
             self.spotlight(p, inner, 95, BUTTON_GLOW)
         edge = QPainterPath()
-        edge.addRoundedRect(line, k["r"], k["r"])
+        edge.addPath(squircle(line, k["r"]))
         p.setPen(QPen(QColor(255, 255, 255, 14), hair))
         p.drawPath(edge)
         p.restore()
@@ -1716,7 +1809,7 @@ class NavButton(AnimButton):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        v = int(lerp(122, 255, max(self._sel, self._hover * 0.8)))
+        v = int(lerp(122, 226, max(self._sel, self._hover * 0.8)))
         self.draw_content(p, QColor(v, v, v))
 
 class SmoothScroller(QObject):
@@ -1784,14 +1877,14 @@ class AppIcon(QWidget):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         r = QRectF(self.rect())
         path = QPainterPath()
-        path.addRoundedRect(r, 9, 9)
+        path.addPath(squircle(r, 9))
         grad = QLinearGradient(0, r.top(), 0, r.bottom())
         grad.setColorAt(0.0, QColor(96, 96, 100))
         grad.setColorAt(1.0, QColor(58, 58, 62))
         p.fillPath(path, QBrush(grad))
         p.setPen(QPen(QColor(255, 255, 255, 38), 1))
         p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 8.5, 8.5)
+        p.drawPath(squircle(r.adjusted(0.5, 0.5, -0.5, -0.5), 8.5))
         if self.img:
             p.setClipPath(path)
             target = r.adjusted(6, 6, -6, -6)
@@ -2263,14 +2356,14 @@ class HoverFrame(QFrame):
             r = device_snap(self, QRectF(self.rect()))
             p.setPen(QPen(QColor("#3b2f16"), 1.0 / self.devicePixelRatioF()))
             p.setBrush(QColor("#0f0d09"))
-            p.drawRoundedRect(r, 14, 14)
+            p.drawPath(squircle(r, 14))
             p.end()
         elif self._h > 0.001:
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
             p.setBrush(hover_color(self._h))
-            p.drawRoundedRect(self.rect(), 14, 14)
+            p.drawPath(squircle(self.rect(), 14))
             p.end()
         super().paintEvent(e)
 
@@ -2522,7 +2615,7 @@ class PathChip(QWidget):
         r = device_snap(self, QRectF(0, 0, box_w, self.height()))
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + HOVER_WASH * h)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + HOVER_WASH * h)), 1.0 / self.devicePixelRatioF()))
-        p.drawRoundedRect(r, 8, 8)
+        p.drawPath(squircle(r, 8))
         if room > 20:
             p.setFont(self.font())
             g = int(138 + self.TEXT_LIFT * h)
@@ -3276,6 +3369,15 @@ class MetricCard(QFrame):
     def set_value(self, text):
         self.value.setText(text)
 
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillPath(squircle(QRectF(self.rect()), 12), QColor("#101010"))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(BORDER), 1))
+        p.drawPath(squircle(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11.5))
+        p.end()
+
     def set_alert(self, alert):
         self.value.setStyleSheet("color: #ff6268;" if alert else "")
 
@@ -3430,9 +3532,9 @@ class CopyPop(QWidget):
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, QRectF(self.rect()))
         path = QPainterPath()
-        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10, 10)
+        path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10))
         edge = QPainterPath()
-        edge.addRoundedRect(line, 10, 10)
+        edge.addPath(squircle(line, 10))
         p.setClipPath(path)
         p.fillPath(path, QColor(13, 13, 13))
         if self.blur is not None:
@@ -4237,7 +4339,7 @@ class Panel(QFrame):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
-        path.addRoundedRect(r, 18, 18)
+        path.addPath(squircle(r, 18))
         src = None
         if self.bg and self.bg_src is not None:
             src = self.bg_src
@@ -4363,8 +4465,7 @@ class PillLink(QAbstractButton):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(255, 255, 255, int(16 + HOVER_WASH * self._hover)))
         p.drawRoundedRect(QRectF(self.rect()), self.H / 2, self.H / 2)
-        shade = int(200 + 45 * self._hover)
-        p.setPen(QColor(shade, shade, shade))
+        p.setPen(QColor(226, 226, 226))
         p.drawText(self.rect(), Qt.AlignCenter, self.text())
 
 
@@ -4601,9 +4702,9 @@ class ResultPopup(Panel):
         hair = 1.0 / dpr
         line = device_snap(self, full)
         path = QPainterPath()
-        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 18, 18)
+        path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 18))
         edge = QPainterPath()
-        edge.addRoundedRect(line, 18, 18)
+        edge.addPath(squircle(line, 18))
         mask = QImage(img.size(), QImage.Format_ARGB32_Premultiplied)
         mask.setDevicePixelRatio(dpr)
         mask.fill(Qt.transparent)
@@ -5208,7 +5309,7 @@ class SearchDock(QWidget):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         r = self._pill.adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
-        path.addRoundedRect(r, 16, 16)
+        path.addPath(squircle(r, 16))
         p.setClipPath(path)
         p.fillPath(path, QColor(14, 14, 14, 235))
         if not self.backdrop.isNull():
@@ -5279,9 +5380,9 @@ class PopupBackdrop(QWidget):
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, QRectF(self.rect()))
         path = QPainterPath()
-        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 12, 12)
+        path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 12))
         edge = QPainterPath()
-        edge.addRoundedRect(line, 12, 12)
+        edge.addPath(squircle(line, 12))
         p.setClipPath(path)
         p.fillPath(path, QColor(13, 13, 13))
         if self.blur is not None:
@@ -5377,7 +5478,7 @@ class ComboItemDelegate(QStyledItemDelegate):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         rect = QRectF(option.rect).adjusted(0, self.GAP / 2, 0, -self.GAP / 2)
         path = QPainterPath()
-        path.addRoundedRect(rect, 9, 9)
+        path.addPath(squircle(rect, 9))
         if option.state & QStyle.State_Selected:
             p.fillPath(path, QColor(255, 255, 255, self.SELECTED_FILL))
         else:
@@ -5639,21 +5740,21 @@ class SegmentedFilter(QWidget):
             hair = 1.0 / self.devicePixelRatioF()
             line = device_snap(self, r)
             track = QPainterPath()
-            track.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), self.RADIUS, self.RADIUS)
+            track.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), self.RADIUS))
             p.fillPath(track, QColor(17, 17, 17))
             edge = QPainterPath()
-            edge.addRoundedRect(line, self.RADIUS, self.RADIUS)
+            edge.addPath(squircle(line, self.RADIUS))
             p.setPen(QPen(QColor(255, 255, 255, 14), hair))
             p.drawPath(edge)
         inset = self.PAD
         thumb = QRectF(r.left() + inset + self._pos * self.seg_w, r.top() + inset, self.seg_w, r.height() - inset * 2)
         rad = self.RADIUS - inset + 2
         thumb_path = QPainterPath()
-        thumb_path.addRoundedRect(thumb, rad, rad)
+        thumb_path.addPath(squircle(thumb, rad))
         p.fillPath(thumb_path, QColor(255, 255, 255, 14))
         p.setPen(QPen(QColor(255, 255, 255, 14), 1))
         thumb_edge = QPainterPath()
-        thumb_edge.addRoundedRect(thumb.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
+        thumb_edge.addPath(squircle(thumb.adjusted(0.5, 0.5, -0.5, -0.5), rad))
         p.drawPath(thumb_edge)
         for i, (text, _) in enumerate(self.options):
             seg = QRectF(r.left() + inset + i * self.seg_w, r.top(), self.seg_w, r.height())
@@ -5917,13 +6018,13 @@ class FluentCombo(QComboBox):
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, r)
         path = QPainterPath()
-        path.addRoundedRect(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 11, 11)
+        path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 11))
         p.fillPath(path, QColor(17, 17, 17))
         inner = QPainterPath()
-        inner.addRoundedRect(r.adjusted(1, 1, -1, -1), 10, 10)
+        inner.addPath(squircle(r.adjusted(1, 1, -1, -1), 10))
         draw_spotlight(p, inner, self.rect(), self._cursor_pos, self._hover, 70, DROPDOWN_GLOW)
         edge = QPainterPath()
-        edge.addRoundedRect(line, 11, 11)
+        edge.addPath(squircle(line, 11))
         p.setPen(QPen(QColor(255, 255, 255, 14), hair))
         p.drawPath(edge)
         p.end()
@@ -6490,11 +6591,11 @@ class Sidebar(QFrame):
                 top, bottom = round(top * scale) / scale, round(bottom * scale) / scale
             r = QRectF(self.current.x(), top, self.current.width(), max(1.0, bottom - top))
             body = QPainterPath()
-            body.addRoundedRect(r, 10, 10)
+            body.addPath(squircle(r, 10))
             p.fillPath(body, QColor(20, 20, 20))
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(255, 255, 255, 8), 1))
-            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 9.5, 9.5)
+            p.drawPath(squircle(r.adjusted(0.5, 0.5, -0.5, -0.5), 9.5))
 
 
 class Kernel(QWidget):
@@ -7044,14 +7145,13 @@ class Kernel(QWidget):
         page.col.addWidget(self.display_status)
 
         def make_input():
-            edit = QLineEdit()
+            edit = SquircleLineEdit()
             edit.setAlignment(Qt.AlignCenter)
             fm = edit.fontMetrics()
             edit.setFixedSize(fm.horizontalAdvance("0.00") + 30, fm.height() + 16)
             edit.setStyleSheet(
-                "QLineEdit { background: #101010; border: 1px solid #1d1d1d; border-radius: 9px; "
-                "padding: 0 4px; selection-background-color: #444444; }"
-                "QLineEdit:focus { border-color: #4a4a4a; }")
+                "QLineEdit { background: transparent; border: 1px solid transparent; "
+                "padding: 0 4px; selection-background-color: #444444; }")
             return edit
 
         def add_slider_row(title, subtitle, value_label, edit, slider):
@@ -8595,7 +8695,8 @@ class Kernel(QWidget):
         self.bug_text.setObjectName("bugText")
         self.bug_text.setStyleSheet(
             f"QPlainTextEdit#bugText {{ font-family: '{QApplication.font().family()}'; font-size: 15px; "
-            f"color: {TEXT}; padding: 12px 15px; border-radius: 14px; }}")
+            f"color: {TEXT}; padding: 12px 15px; }}")
+        SquircleOutline(self.bug_text, 14)
         self.bug_text.setPlaceholderText("What happened?")
         self.bug_text.setFixedHeight(120)
         bug_wrap = QWidget()
