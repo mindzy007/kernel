@@ -715,6 +715,8 @@ def _run_tool(cmd, on_percent=None, on_wait=None):
         try:
             data = chunks.get(timeout=1.0)
         except queue.Empty:
+            if proc.poll() is not None:
+                break
             if on_wait:
                 on_wait(time.monotonic() - last)
             continue
@@ -1354,6 +1356,6 @@ TASKS = [
     ("Appearance", "Clear Start Menu pins", "Removes every pinned shortcut from the Start Menu, requires Windows 11 22H2 or newer. This cannot be reverted.", t_clear_start),
     ("Appearance", "Force dark mode", "Turns on dark mode through the registry, even on Windows that isn't activated", t_dark_mode),
     ("Performance", "Disable Xbox Game Bar", "Disables Xbox Game Bar Overlay, Xbox accessibility control hints and Xbox capture", t_xbox),
-    ("NVIDIA", "Clear NVIDIA cache", "Safely clears temporary NVIDIA cache to fix game stutters. Note: Games may briefly stutter for 1\u20132 minutes during first launch while the GPU regenerates fresh shader files.", t_nvidia_cache),
+    ("Storage", "Clear NVIDIA cache", "Safely clears temporary NVIDIA cache to fix game stutters. Note: Games may briefly stutter for 1\u20132 minutes during first launch while the GPU regenerates fresh shader files.", t_nvidia_cache),
     ("Storage", "System file repair & maintenance", "Checks and repairs Windows system files and cleans up old components.", t_system_repair),
 ]

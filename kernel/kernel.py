@@ -3527,6 +3527,7 @@ class CopyPop(QWidget):
     """A tiny frosted-glass 'Copied' bubble that rises in at the click, stays pinned to that spot on the page (it
     is a child of the page content, so it scrolls away with it) and fades out."""
     HOLD_MS, H, RISE = 1300, 28, 6
+    FLAT = False
 
     def __init__(self, parent, text="Copied"):
         super().__init__(parent)
@@ -3594,7 +3595,7 @@ class CopyPop(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
-        p.setOpacity(max(0.0, min(1.0, self.o)))
+        p.setOpacity(1.0 if self.FLAT else max(0.0, min(1.0, self.o)))
         self.transform(p)
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, QRectF(self.rect()))
@@ -3602,51 +3603,88 @@ class CopyPop(QWidget):
         path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10))
         edge = QPainterPath()
         edge.addPath(squircle(line, 10))
-        p.setClipPath(path)
         p.fillPath(path, QColor(13, 13, 13))
-        if self.blur is not None:
-            win = self.window()
-            k = self.blur.width() / max(win.width(), 1)
-            o = self.src
-            p.drawPixmap(QRectF(self.rect()), self.blur,
-                         QRectF(o.x() * k, o.y() * k, self.width() * k, self.height() * k))
+        glass = self.glass_pixmap()
+        if glass is not None:
+            p.fillPath(path, QBrush(glass))
             p.fillPath(path, QColor(13, 13, 13, 115))
-        p.setClipping(False)
         p.setPen(QPen(QColor(255, 255, 255, 26), hair))
         p.drawPath(edge)
-        # The letters are filled as shapes, so they scale smoothly and are anti-aliased the same way on every frame.
-        # Centred on the width of the text and the height of its capitals.
-        fm = QFontMetricsF(self.type)
-        words = QPainterPath()
-        words.addText(QPointF((self.width() - fm.horizontalAdvance(self.text)) / 2,
-                              (self.height() + fm.capHeight()) / 2), self.type, self.text)
-        p.fillPath(words, QColor(235, 235, 235))
+        p.setFont(self.type)
+        p.setPen(QColor(250, 250, 250))
+        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
+
+    def glass_pixmap(self):
+        if self.blur is None:
+            return None
+        dpr = self.devicePixelRatioF()
+        key = (self.blur.cacheKey(), self.src.x(), self.src.y(), self.width(), self.height(), dpr)
+        if getattr(self, "glass_key", None) == key:
+            return self.glass
+        win = self.window()
+        k = self.blur.width() / max(win.width(), 1)
+        pm = QPixmap(max(1, math.ceil(self.width() * dpr)), max(1, math.ceil(self.height() * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        q = QPainter(pm)
+        q.setRenderHint(QPainter.SmoothPixmapTransform)
+        q.drawPixmap(QRectF(0, 0, self.width(), self.height()), self.blur,
+                     QRectF(self.src.x() * k, self.src.y() * k, self.width() * k, self.height() * k))
+        q.end()
+        self.glass_key, self.glass = key, pm
+        return pm
+
+
+class TipEffect(QGraphicsEffect):
+    SNAP = 0.9965
+
+    def __init__(self, tip):
+        super().__init__()
+        self.tip = tip
+        self.alpha = 0.0
+
+    def set_alpha(self, alpha):
+        self.alpha = alpha
+        self.update()
+
+    def draw(self, painter):
+        offset = QPoint()
+        pm = self.sourcePixmap(Qt.DeviceCoordinates, offset, QGraphicsEffect.NoPad)
+        zoom = FluentCombo.ZOOM_FROM + (1.0 - FluentCombo.ZOOM_FROM) * self.alpha
+        if zoom > self.SNAP:
+            zoom = 1.0
+        painter.save()
+        painter.setWorldTransform(QTransform())
+        painter.setOpacity(self.alpha)
+        if zoom != 1.0:
+            painter.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
+            anchor = QPointF(offset.x() + pm.width() / 2, offset.y() + (0 if self.tip.below else pm.height()))
+            painter.translate(anchor)
+            painter.scale(zoom, zoom)
+            painter.translate(-anchor)
+        painter.drawPixmap(offset, pm)
+        painter.restore()
 
 
 class HoverTip(CopyPop):
-    below = False   # flipped under the cursor when there is no room above
+    FLAT = True
+    below = False
 
     def __init__(self, parent, text):
         super().__init__(parent, text)
+        self.fx = TipEffect(self)
+        self.setGraphicsEffect(self.fx)
         self.fade = QVariantAnimation(self)
         self.fade.valueChanged.connect(self._set_level)
         self.fade.finished.connect(self._settled)
 
     def _set_level(self, v):
         self.o = float(v)
-        self.update()
+        self.fx.set_alpha(self.o)
 
     def _settled(self):
         if self.o <= 0.001:
             self.hide()
-
-    def transform(self, p):
-        # same zoom as the dropdowns, growing out of the edge nearest the cursor
-        zoom = FluentCombo.ZOOM_FROM + (1.0 - FluentCombo.ZOOM_FROM) * self.o
-        x, y = self.width() / 2, 0 if self.below else self.height()
-        p.translate(x, y)
-        p.scale(zoom, zoom)
-        p.translate(-x, -y)
 
     def _fade_to(self, end, ms):
         self.fade.stop()
@@ -3677,6 +3715,7 @@ class HoverTip(CopyPop):
         self.hide()
         self.blur = blurred(self.window().grab(), radius=16)
         self.o = 0.0
+        self.fx.set_alpha(0.0)
         self.place(gx, gy)
         self.raise_()
         self.show()
@@ -7750,8 +7789,7 @@ class Kernel(QWidget):
     def run_row(self, name, fn, show_revert=True):
         row = RunRow(name, next(t[2] for t in TASKS if t[3] is fn),
                      lambda _=False, n=name, f=fn: self.run_tasks([(n, f)]),
-                     is_active(fn), warn=show_revert and fn.__name__ not in ("t_system_repair", "t_nvidia_cache"), show_revert=show_revert,
-                     label="Apply" if fn.__name__ == "t_nvidia_cache" else "Run")
+                     is_active(fn), warn=show_revert and fn.__name__ not in ("t_system_repair", "t_nvidia_cache"), show_revert=show_revert)
         if fn.__name__ == "t_system_repair":
             row.b.warns, row.b.TIP_TEXT = True, "May take a few minutes"
         self.action_rows.append((row, fn))
@@ -7783,7 +7821,6 @@ class Kernel(QWidget):
         self.drive_filter = FluentCombo()
         self.drive_filter.setFixedWidth(260)
         self.drive_filter.addItem("All drives", "")
-        self.drive_filter.setVisible(False)
         self.drive_filter.activated.connect(self.on_apps_filter)
         self.sort_filter = SegmentedFilter([("Biggest", True), ("Smallest", False)],
                                           self.drive_filter.sizeHint().height())
@@ -7993,7 +8030,7 @@ class Kernel(QWidget):
             idx, self.apps_drive = 0, ""
         self.drive_filter.setCurrentIndex(idx)
         self.drive_filter.blockSignals(False)
-        self.drive_filter.setVisible(len(items) > 1)
+        self.drive_filter.setVisible(True)
 
     def on_apps_filter(self, _=None):
         self.apps_drive = self.drive_filter.currentData() or ""
