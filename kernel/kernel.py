@@ -2598,7 +2598,7 @@ class PathChip(QWidget):
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.anim.valueChanged.connect(self._set_hover)
         self.a_press = QVariantAnimation(self)
-        self.a_press.setEasingCurve(QEasingCurve.OutCubic)
+        self.a_press.setEasingCurve(bezier_curve(0.22, 1.0, 0.36, 1.0))
         self.a_press.valueChanged.connect(self._set_press)
 
     def _set_hover(self, v):
@@ -2624,7 +2624,9 @@ class PathChip(QWidget):
         face.setPointSizeF(font.pixelSize() * scale * 72.0 / self.logicalDpiY())
         face.setHintingPreference(QFont.PreferNoHinting)
         p.setFont(face)
-        p.drawText(QPointF(cx + (x - cx) * scale, round((cy + (baseline - cy) * scale) * dpr) / dpr), text)
+        middle = x + QFontMetricsF(font).horizontalAdvance(text) / 2.0
+        left = cx + (middle - cx) * scale - QFontMetricsF(face).horizontalAdvance(text) / 2.0
+        p.drawText(QPointF(left, round((cy + (baseline - cy) * scale) * dpr) / dpr), text)
 
     def squish(self, p, box_w):
         scale = 1.0 - 0.035 * self._press
@@ -2672,17 +2674,17 @@ class PathChip(QWidget):
 
     def leaveEvent(self, e):
         self._fade(0.0)
-        self._press_to(0.0, 280)
+        self._press_to(0.0, 420)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self._press_to(1.0, 120)
+            self._press_to(1.0, 170)
             e.accept()
             return
         super().mousePressEvent(e)
 
     def mouseReleaseEvent(self, e):
-        self._press_to(0.0, 280)
+        self._press_to(0.0, 420)
         if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
             self.clicked.emit()
 
@@ -3849,7 +3851,7 @@ class SourceLink(PathChip):
         self.draw_scaled(p, self.bold, int(x), baseline, text, self.width())
 
     def mouseReleaseEvent(self, e):
-        self._press_to(0.0, 280)
+        self._press_to(0.0, 420)
         if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
             QApplication.clipboard().setText(self.url)
             self.flash_copied(e.globalPosition().toPoint())
