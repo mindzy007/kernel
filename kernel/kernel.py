@@ -1471,16 +1471,14 @@ class Button(AnimButton):
         content = host.widget() if host is not None else self.window()
         tip = getattr(self, "_tip", None)
         if tip is None or not isValid(tip) or tip.parentWidget() is not content:
-            tip = self._tip = CopyPop(content, self.TIP_TEXT)
-            tip.anim.setDuration(2200)
-        at = self.mapToGlobal(QPoint(self.width() // 2, 0))
-        tip.pop(at.x(), at.y() + 6)
+            tip = self._tip = HoverTip(content, self.TIP_TEXT)
+        at = QCursor.pos()
+        tip.show_at(at.x(), at.y())
 
     def hide_tip(self):
         tip = getattr(self, "_tip", None)
         if tip is not None and isValid(tip):
-            tip.anim.stop()
-            tip.hide()
+            tip.dismiss()
 
     def enterEvent(self, e):
         if self.inert:
@@ -3599,6 +3597,55 @@ class CopyPop(QWidget):
         p.setPen(QColor(235, 235, 235))
         p.setFont(self.font())
         p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
+
+
+class HoverTip(CopyPop):
+    IN_MS, OUT_MS = 220, 140
+
+    def __init__(self, parent, text):
+        super().__init__(parent, text)
+        self.fade = QVariantAnimation(self)
+        self.fade.setEasingCurve(QEasingCurve.InOutSine)
+        self.fade.valueChanged.connect(self._set_level)
+        self.fade.finished.connect(self._settled)
+
+    def _set_level(self, v):
+        self.o = float(v)
+        self.update()
+
+    def _settled(self):
+        if self.o <= 0.001:
+            self.hide()
+
+    def _fade_to(self, end, ms):
+        self.fade.stop()
+        self.fade.setDuration(ms)
+        self.fade.setStartValue(self.o)
+        self.fade.setEndValue(end)
+        self.fade.start()
+
+    def show_at(self, gx, gy):
+        win, content = self.window(), self.parentWidget()
+        self.fade.stop()
+        self.hide()
+        self.blur = blurred(win.grab(), radius=16)
+        w, h = self.width(), self.height()
+        at = content.mapFromGlobal(QPoint(gx, gy))
+        x = max(8, min(at.x() - w // 2, content.width() - w - 8))
+        y = at.y() - h - 14
+        if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
+            y = at.y() + 18
+        self.base = QPoint(x, y)
+        self.src = win.mapFromGlobal(content.mapToGlobal(self.base))
+        self.o = 0.0
+        self.move(self.base)
+        self.raise_()
+        self.show()
+        self._fade_to(1.0, self.IN_MS)
+
+    def dismiss(self):
+        if self.isVisible():
+            self._fade_to(0.0, self.OUT_MS)
 
 
 def site_name(url):
