@@ -5615,6 +5615,8 @@ class ComboItemDelegate(QStyledItemDelegate):
 class ZoomEffect(QGraphicsEffect):
     """Draws its widget slightly scaled around the top (or bottom) centre, to ease a dropdown in and out."""
 
+    SNAP = 0.9965
+
     def __init__(self, host=None):
         super().__init__()
         self.host = host
@@ -5622,7 +5624,7 @@ class ZoomEffect(QGraphicsEffect):
         self.from_bottom = False
 
     def set_zoom(self, zoom):
-        self.zoom = zoom
+        self.zoom = 1.0 if zoom > self.SNAP else zoom
         self.update()
 
     def draw(self, painter):
