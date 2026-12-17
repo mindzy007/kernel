@@ -1415,6 +1415,7 @@ def icon_ink(icon):
 
 class Button(AnimButton):
     inert = False
+    warns = False   # clickable, but shows the tip too
     TIP_TEXT = "Item cannot be reverted"
     KINDS = {
         "ghost": dict(base=(23, 23, 23), text=(226, 226, 226), size=15, weight=QFont.Normal,
@@ -1481,7 +1482,7 @@ class Button(AnimButton):
             tip.dismiss()
 
     def tip_due(self):
-        if self.inert and self.underMouse():
+        if (self.inert or self.warns) and self.underMouse():
             self.show_tip()
 
     def enterEvent(self, e):
@@ -1489,6 +1490,8 @@ class Button(AnimButton):
             QTimer.singleShot(150, self.tip_due)
             QPushButton.enterEvent(self, e)
             return
+        if self.warns:
+            QTimer.singleShot(150, self.tip_due)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
@@ -1505,6 +1508,7 @@ class Button(AnimButton):
         if self.inert:
             e.accept()
             return
+        self.hide_tip()
         super().mousePressEvent(e)
 
     def _content_key(self):
@@ -3474,6 +3478,7 @@ class TaskRow(Row):
             self.reversible = False
             self.right.addWidget(self.revert)
         if not self.reversible and self.apply is not None:
+            self.apply.warns = True
             self.sub.setText(self.sub.text().replace(" This cannot be reverted.", "").replace("This cannot be reverted.", "").strip())
         self.toggle = None
         if on_apply is None:
@@ -3510,6 +3515,7 @@ class RunRow(Row):
             self.revert.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
             self.revert.set_inert(True)
             self.right.addWidget(self.revert)
+            self.b.warns = True
         self.set_active(active)
 
     def set_active(self, active):
@@ -3636,7 +3642,7 @@ class HoverTip(CopyPop):
         w, h = self.width(), self.height()
         at = content.mapFromGlobal(QPoint(gx, gy))
         x = max(8, min(at.x() - w // 2, content.width() - w - 8))
-        y = at.y() - h - 10
+        y = at.y() - h - 20
         if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
             y = at.y() + 22
         self.base = QPoint(x, y)
