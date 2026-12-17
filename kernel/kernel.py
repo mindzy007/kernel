@@ -5525,12 +5525,10 @@ class ComboItemDelegate(QStyledItemDelegate):
     ROW, GAP = 36, 5
     SELECTED_FILL = 32
     FADE_IN_MS, FADE_OUT_MS = 220, 320
-    REVEAL_DELAY, REVEAL_STAGGER, REVEAL_MS = 70, 38, 240
 
     def __init__(self, combo):
         super().__init__(combo)
         self.list_view = combo.view()
-        self.opened = None
         self.strength = {}
         self.target = None
         self.cursor = QPointF()
@@ -5549,24 +5547,11 @@ class ComboItemDelegate(QStyledItemDelegate):
             self.list_view.viewport().update()
         elif kind == QEvent.Leave:
             self.set_target(None)
-        elif kind == QEvent.Show:
-            self.opened = time.monotonic()
-            if not self.clock.isActive():
-                self.last = self.opened
-                self.clock.start()
         elif kind == QEvent.Hide:
             self.clock.stop()
             self.strength.clear()
             self.target = None
-            self.opened = None
         return False
-
-    def text_alpha(self, row):
-        if self.opened is None:
-            return 1.0
-        t = (time.monotonic() - self.opened) * 1000 - self.REVEAL_DELAY - row * self.REVEAL_STAGGER
-        u = max(0.0, min(1.0, t / self.REVEAL_MS))
-        return (1.0 - math.cos(math.pi * u)) / 2.0
 
     def set_target(self, row):
         self.target = row
@@ -5591,12 +5576,6 @@ class ComboItemDelegate(QStyledItemDelegate):
                 self.strength[row] = s
             else:
                 self.strength.pop(row, None)
-        if self.opened is not None:
-            rows = self.list_view.model().rowCount()
-            if (now - self.opened) * 1000 > self.REVEAL_DELAY + rows * self.REVEAL_STAGGER + self.REVEAL_MS:
-                self.opened = None
-            else:
-                busy = True
         self.list_view.viewport().update()
         if not busy:
             self.clock.stop()
@@ -5629,7 +5608,6 @@ class ComboItemDelegate(QStyledItemDelegate):
         text_rect = rect.adjusted(14, 0, -14, 0)
         text = elide_keep_tail(QFontMetrics(font), str(index.data(Qt.DisplayRole) or ""),
                                index.data(COMBO_TAIL_ROLE), int(text_rect.width()))
-        p.setOpacity(self.text_alpha(index.row()))
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, text)
         p.restore()
 
@@ -5637,8 +5615,9 @@ class ComboItemDelegate(QStyledItemDelegate):
 class ZoomEffect(QGraphicsEffect):
     """Draws its widget slightly scaled around the top (or bottom) centre, to ease a dropdown in and out."""
 
-    def __init__(self):
+    def __init__(self, host=None):
         super().__init__()
+        self.host = host
         self.zoom = 1.0
         self.from_bottom = False
 
@@ -5653,7 +5632,11 @@ class ZoomEffect(QGraphicsEffect):
         painter.setWorldTransform(QTransform())
         if self.zoom != 1.0:
             painter.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
-            anchor = QPointF(offset.x() + pm.width() / 2, offset.y() + (pm.height() if self.from_bottom else 0))
+            if self.host is not None and isValid(self.host):
+                dpr = painter.device().devicePixelRatioF()
+                anchor = QPointF(self.host.width() * dpr / 2, self.host.height() * dpr if self.from_bottom else 0)
+            else:
+                anchor = QPointF(offset.x() + pm.width() / 2, offset.y() + (pm.height() if self.from_bottom else 0))
             painter.translate(anchor)
             painter.scale(self.zoom, self.zoom)
             painter.translate(-anchor)
@@ -6129,9 +6112,11 @@ class FluentCombo(QComboBox):
             widget.setGraphicsEffect(None)
         self._fx = []
         if on:
-            fx = ZoomEffect()
-            self._backdrop.setGraphicsEffect(fx)
-            self._fx.append(fx)
+            host = self.view().window()
+            for widget in (self._backdrop, self.view()):
+                fx = ZoomEffect(host)
+                widget.setGraphicsEffect(fx)
+                self._fx.append(fx)
 
     def get_progress(self):
         return self._progress
