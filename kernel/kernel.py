@@ -1466,15 +1466,8 @@ class Button(AnimButton):
         self.update()
 
     def show_tip(self):
-        host = self.parentWidget()
-        while host is not None and not isinstance(host, QScrollArea):
-            host = host.parentWidget()
-        content = host.widget() if host is not None else self.window()
-        tip = getattr(self, "_tip", None)
-        if tip is None or not isValid(tip) or tip.parentWidget() is not content:
-            tip = self._tip = HoverTip(content, self.TIP_TEXT)
         at = QCursor.pos()
-        tip.show_at(at.x(), at.y())
+        tip_for(self, "_tip", self.TIP_TEXT).show_at(at.x(), at.y())
 
     def hide_tip(self):
         tip = getattr(self, "_tip", None)
@@ -1760,14 +1753,14 @@ class Button(AnimButton):
             p.setClipping(False)
         else:
             p.fillPath(path, QColor(*(int(c) for c in base)))
-        if self._mix > 0.002:
-            self.paint_progress(p, path, r)
         if on and not lit:
             inner = QPainterPath()
             inner.addPath(squircle(r.adjusted(1, 1, -1, -1), k["r"] - 1))
             wash = QColor("#1b1b1b" if self.kind == "pill" else "#232323")
             wash.setAlphaF(max(0.0, min(1.0, self._hover)))
             p.fillPath(inner, wash)
+        if self._mix > 0.002:
+            self.paint_progress(p, path, r)
         edge = QPainterPath()
         edge.addPath(squircle(line, k["r"]))
         p.setPen(QPen(QColor("#181818"), hair))
@@ -3524,15 +3517,14 @@ class RunRow(Row):
 
 
 class CopyPop(QWidget):
-    """A tiny frosted-glass 'Copied' bubble that rises in at the click, stays pinned to that spot on the page (it
-    is a child of the page content, so it scrolls away with it) and fades out."""
-    HOLD_MS, H, RISE = 1300, 28, 6
-    FLAT = False
+    """A tiny frosted-glass bubble. It is a child of the page content, so it stays on the spot it was shown at
+    as the page scrolls."""
+    H = 28
 
     def __init__(self, parent, text="Copied"):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        f = QFont(self.font())
+        f = QFont(QApplication.font())
         f.setPixelSize(12)
         f.setWeight(QFont.Medium)
         f.setStyleStrategy(QFont.PreferAntialias | QFont.NoSubpixelAntialias)
@@ -3545,64 +3537,29 @@ class CopyPop(QWidget):
         self.base = QPoint()
         self.src = QPoint()
         self.setFixedSize(QFontMetrics(f).horizontalAdvance(self.text) + 26, self.H)
-        self.anim = QVariantAnimation(self)
-        self.anim.setDuration(self.HOLD_MS)
-        self.anim.setStartValue(0.0)
-        self.anim.setEndValue(1.0)
-        self.anim.setEasingCurve(QEasingCurve.Linear)
-        self.anim.valueChanged.connect(self._step)
-        self.anim.finished.connect(self.hide)
         self.hide()
-
-    def _step(self, v):
-        v = float(v)
-        if v < 0.12:
-            u = v / 0.12
-            self.o = 1 - (1 - u) ** 3
-        elif v < 0.78:
-            self.o = 1.0
-        else:
-            u = (v - 0.78) / 0.22
-            self.o = 1 - u * u
-        rise = self.RISE * (1 - self.o) if v < 0.5 else 0
-        self.move(self.base.x(), self.base.y() + int(rise))
-        self.update()
-
-    def pop(self, gx, gy):
-        """Show the bubble just above the screen point (gx, gy), or just below it when there is no room above.
-        It lives in the page content, so it stays on the spot that was clicked as the page scrolls."""
-        win, content = self.window(), self.parentWidget()
-        self.anim.stop()
-        self.hide()
-        self.blur = blurred(win.grab(), radius=16)
-        w, h = self.width(), self.height()
-        at = content.mapFromGlobal(QPoint(gx, gy))
-        x = max(8, min(at.x() - w // 2, content.width() - w - 8))
-        y = at.y() - h - 14
-        if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
-            y = at.y() + 18
-        self.base = QPoint(x, y)
-        self.src = win.mapFromGlobal(content.mapToGlobal(self.base))
-        self.o = 0.0
-        self.move(x, y + self.RISE)
-        self.raise_()
-        self.show()
-        self.anim.start()
-
-    def transform(self, p):
-        """Hook for subclasses that scale the bubble."""
 
     def paintEvent(self, _):
         p = QPainter(self)
+        p.drawPixmap(0, 0, self.face())
+
+    def face(self):
+        dpr = self.devicePixelRatioF()
+        key = (self.blur.cacheKey() if self.blur is not None else 0, self.src.x(), self.src.y(),
+               self.width(), self.height(), dpr, self.text)
+        if getattr(self, "face_key", None) == key:
+            return self.face_pm
+        pm = QPixmap(max(1, math.ceil(self.width() * dpr)), max(1, math.ceil(self.height() * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
-        p.setOpacity(1.0 if self.FLAT else max(0.0, min(1.0, self.o)))
-        self.transform(p)
-        hair = 1.0 / self.devicePixelRatioF()
-        line = device_snap(self, QRectF(self.rect()))
-        path = QPainterPath()
-        path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10))
-        edge = QPainterPath()
-        edge.addPath(squircle(line, 10))
+        hair = 1.0 / dpr
+        dw, dh = max(2, math.floor(self.width() * dpr)), max(2, math.floor(self.height() * dpr))
+        w, h = dw / dpr, dh / dpr
+        line = QRectF(0.5 * hair, 0.5 * hair, w - hair, h - hair)
+        path = squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 10)
+        edge = squircle(line, 10)
         p.fillPath(path, QColor(13, 13, 13))
         glass = self.glass_pixmap()
         if glass is not None:
@@ -3610,9 +3567,15 @@ class CopyPop(QWidget):
             p.fillPath(path, QColor(13, 13, 13, 115))
         p.setPen(QPen(QColor(255, 255, 255, 26), hair))
         p.drawPath(edge)
+        fm = QFontMetricsF(self.type)
+        x = round((w - fm.horizontalAdvance(self.text)) / 2 * dpr) / dpr
+        y = round((h + fm.ascent() - fm.descent()) / 2 * dpr) / dpr
         p.setFont(self.type)
         p.setPen(QColor(250, 250, 250))
-        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
+        p.drawText(QPointF(x, y), self.text)
+        p.end()
+        self.face_key, self.face_pm = key, pm
+        return pm
 
     def glass_pixmap(self):
         if self.blur is None:
@@ -3667,11 +3630,15 @@ class TipEffect(QGraphicsEffect):
 
 
 class HoverTip(CopyPop):
-    FLAT = True
+    HOLD_MS = 1000
     below = False
 
     def __init__(self, parent, text):
         super().__init__(parent, text)
+        self.token = 0
+        self.hold = QTimer(self)
+        self.hold.setSingleShot(True)
+        self.hold.timeout.connect(self.dismiss)
         self.fx = TipEffect(self)
         self.setGraphicsEffect(self.fx)
         self.fade = QVariantAnimation(self)
@@ -3710,7 +3677,23 @@ class HoverTip(CopyPop):
         self.move(self.base)
         self.update()
 
+    def flash(self, gx, gy):
+        self.hold.stop()
+        self.token += 1
+        token = self.token
+        if self.isVisible() and self.o > 0.02:
+            self._fade_to(0.0, FluentCombo.FADE_OUT_MS)
+            QTimer.singleShot(FluentCombo.FADE_OUT_MS, lambda: self._flash_now(gx, gy, token))
+        else:
+            self._flash_now(gx, gy, token)
+
+    def _flash_now(self, gx, gy, token):
+        if isValid(self) and token == self.token:
+            self.show_at(gx, gy)
+            self.hold.start(self.HOLD_MS)
+
     def show_at(self, gx, gy):
+        self.hold.stop()
         self.fade.stop()
         self.hide()
         self.blur = blurred(self.window().grab(), radius=16)
@@ -3722,8 +3705,26 @@ class HoverTip(CopyPop):
         self._fade_to(1.0, FluentCombo.FADE_IN_MS)
 
     def dismiss(self):
+        self.hold.stop()
+        self.token += 1
         if self.isVisible():
             self._fade_to(0.0, FluentCombo.FADE_OUT_MS)
+
+
+def tip_content(widget):
+    host = widget.parentWidget()
+    while host is not None and not isinstance(host, QScrollArea):
+        host = host.parentWidget()
+    return host.widget() if host is not None else widget.window()
+
+
+def tip_for(owner, attr, text):
+    content = tip_content(owner)
+    tip = getattr(owner, attr, None)
+    if tip is None or not isValid(tip) or tip.parentWidget() is not content or tip.text != text:
+        tip = HoverTip(content, text)
+        setattr(owner, attr, tip)
+    return tip
 
 
 def site_name(url):
@@ -3804,14 +3805,7 @@ class SourceLink(PathChip):
             self.flash_copied(e.globalPosition().toPoint())
 
     def flash_copied(self, global_pos):
-        host = self.parentWidget()
-        while host is not None and not isinstance(host, QScrollArea):
-            host = host.parentWidget()
-        content = host.widget() if host is not None else self.window()
-        pop = getattr(self, "_pop", None)
-        if pop is None or not isValid(pop) or pop.parentWidget() is not content:
-            pop = self._pop = CopyPop(content)
-        pop.pop(global_pos.x(), global_pos.y())
+        tip_for(self, "_pop", "Copied").flash(global_pos.x(), global_pos.y())
 
 
 INFO_COLUMN = 180   # least width of the version-and-size column
