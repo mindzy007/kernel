@@ -3495,7 +3495,7 @@ class TaskRow(Row):
             return
         self.apply.setText("Applied" if active else "Apply")
         self.apply.setEnabled(not active)
-        self.revert.set_inert(not (active and self.reversible))
+        self.revert.set_inert(not self.reversible)
 
 
 class RunRow(Row):
@@ -9511,8 +9511,8 @@ class Kernel(QWidget):
                 use_log(log, name)
                 ok = True
                 try:
-                    if is_active(fn) == target:
-                        log(f"Skipped {name}: already {'active' if target else 'inactive'}.")
+                    if target and is_active(fn):
+                        log(f"Skipped {name}: already active.")
                     elif not target:
                         revert_tweak(fn, log)
                     else:

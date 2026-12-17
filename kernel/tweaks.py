@@ -958,6 +958,41 @@ def _delete_reg(root, path, name):
         pass
 
 
+DEFAULT_CURSORS = {  # Windows Aero; Crosshair and IBeam are empty by default
+    "Arrow": "aero_arrow.cur", "Help": "aero_helpsel.cur", "AppStarting": "aero_working.ani",
+    "Wait": "aero_busy.ani", "NWPen": "aero_pen.cur", "No": "aero_unavail.cur", "SizeNS": "aero_ns.cur",
+    "SizeWE": "aero_ew.cur", "SizeNWSE": "aero_nwse.cur", "SizeNESW": "aero_nesw.cur",
+    "SizeAll": "aero_move.cur", "UpArrow": "aero_up.cur", "Hand": "aero_link.cur",
+    "Person": "aero_person.cur", "Pin": "aero_pin.cur",
+}
+
+
+def _restore_default_sounds(log):
+    """Select the Windows Default scheme, copy each event's default sound back and re-enable the startup sound."""
+    base = r"AppEvents\Schemes"
+    set_str(HKCU, base, "", ".Default")
+    with winreg.OpenKey(HKCU, base + r"\Apps") as apps:
+        for i in range(winreg.QueryInfoKey(apps)[0]):
+            app = winreg.EnumKey(apps, i)
+            with winreg.OpenKey(apps, app) as a:
+                for j in range(winreg.QueryInfoKey(a)[0]):
+                    event = rf"{base}\Apps\{app}\{winreg.EnumKey(a, j)}"
+                    try:
+                        with winreg.OpenKey(HKCU, event + r"\.Default") as d:
+                            sound, kind = winreg.QueryValueEx(d, "")
+                    except OSError:
+                        continue
+                    with winreg.CreateKeyEx(HKCU, event + r"\.Current", 0, winreg.KEY_SET_VALUE) as c:
+                        winreg.SetValueEx(c, "", 0, kind, sound)
+    try:
+        set_reg(HKLM, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\BootAnimation",
+                "DisableStartupSound", 0)
+        set_reg(HKLM, r"SOFTWARE\Microsoft\Windows\CurrentVersion\EditionOverrides",
+                "UserSetting_DisableStartupSound", 0)
+    except OSError as e:
+        log(f"Startup sound: blocked ({e.strerror})")
+
+
 def revert_tweak(fn, log):
     name = fn.__name__
     if name == "t_bing":
@@ -994,13 +1029,24 @@ def revert_tweak(fn, log):
         set_reg(HKCU, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
                 r"\TaskbarDeveloperSettings", "TaskbarEndTask", 0)
     elif name == "t_sounds":
-        set_str(HKCU, r"AppEvents\Schemes", "", ".Default")
+        _restore_default_sounds(log)
     elif name == "t_mactype":
-        _delete_reg(HKCU, r"Software\Microsoft\Windows\CurrentVersion\Run", "MacType")
-        run(["taskkill", "/f", "/im", "MacTray.exe"])
+        base = _mactype_base()
+        if not base:
+            raise RuntimeError("MacType is not installed. Install it from the Applications tab first.")
+        default = os.path.join(base, "ini", "Default.ini")
+        if not os.path.isfile(default):
+            raise RuntimeError(f"MacType's default profile was not found at {default}.")
+        _use_mactype_profile(base, default)
+        log("MacType switched back to its default profile.")
     elif name == "t_cursor":
         set_str(HKCU, r"Control Panel\Cursors", "", "Windows Default")
         set_reg(HKCU, r"Control Panel\Cursors", "Scheme Source", 2)
+        with winreg.CreateKeyEx(HKCU, r"Control Panel\Cursors", 0, winreg.KEY_SET_VALUE) as k:
+            for slot, _ in CURSOR_SLOTS:  # the scheme name alone leaves the custom cursor files in place
+                file = DEFAULT_CURSORS.get(slot)
+                winreg.SetValueEx(k, slot, 0, winreg.REG_EXPAND_SZ,
+                                  rf"%SystemRoot%\cursors\{file}" if file else "")
         ctypes.windll.user32.SystemParametersInfoW(0x0057, 0, None, 3)
     elif name == "t_mouse_accel":
         for value, data in (("MouseSpeed", "1"), ("MouseThreshold1", "6"), ("MouseThreshold2", "10")):
@@ -1118,7 +1164,14 @@ def t_mactype(log):
     found = _crt_profile(ini_dir)
     if not found:
         raise RuntimeError(f"No CRT profile was found in {ini_dir}.")
-    prof = os.path.relpath(found, base)
+    _use_mactype_profile(base, found)
+    set_str(HKCU, r"Software\Microsoft\Windows\CurrentVersion\Run", "MacType", f'"{os.path.join(base, "MacTray.exe")}"')
+    log(f"MacType profile set to {os.path.splitext(os.path.basename(found))[0]}; tray app started and added to startup.")
+
+
+def _use_mactype_profile(base, profile):
+    """Select a profile in MacType.ini and restart the tray app so it takes effect."""
+    prof = os.path.relpath(profile, base)
     path = os.path.join(base, "MacType.ini")
     with open(path, "rb") as f:
         raw = f.read()
@@ -1138,10 +1191,8 @@ def t_mactype(log):
         lines.insert(lines.index("[General]") + 1 if "[General]" in lines else 0, f"AlternativeFile={prof}")
     with open(path, "wb") as f:
         f.write(("\r\n".join(lines) + "\r\n").encode("utf-16" if enc == "utf-16" else "utf-8"))
-    set_str(HKCU, r"Software\Microsoft\Windows\CurrentVersion\Run", "MacType", f'"{os.path.join(base, "MacTray.exe")}"')
     run(["taskkill", "/f", "/im", "MacTray.exe"])
     subprocess.Popen([os.path.join(base, "MacTray.exe")], cwd=base, creationflags=NOWIN)
-    log(f"MacType profile set to {os.path.splitext(os.path.basename(prof))[0]}; tray app started and added to startup.")
 
 
 CURSOR_SLOTS = [
@@ -1283,8 +1334,8 @@ TASKS = [
     ("System", "Enable Group Policy Editor", "Installs pro version of gpeditor on to your system", t_group_policy),
     ("Performance", "Ultimate performance", "Activate the maximum performance power plan", t_power),
     ("Appearance", "Hide Widgets", "Removes the Widgets and Task View buttons from the Windows taskbar", t_widgets),
-    ("Appearance", "Minimal lock screen", "No weather, news, ads, tips or notifications on the lock screen", t_lock_screen_widgets),
-    ("Appearance", "Taskbar date format", "Show the date as MMM d, yyyy (e.g. Dec 31, 2030)", t_time_format),
+    ("Appearance", "Minimal lock screen", "No news, ads or tips on the lock screen.", t_lock_screen_widgets),
+    ("Appearance", "Taskbar date format", "Display the date as MMM D, YYYY (e.g. Dec 31, 2050)", t_time_format),
     ("Appearance", "Enable End Task in taskbar", "Adds 'End task' to the right-click menu of taskbar apps", t_end_task),
     ("Appearance", "Disable Windows sounds", "Sound scheme to 'No Sounds' and no startup chime", t_sounds),
     ("Appearance", "MacType settings", "Use the CRT default profile (MacType must be installed)", t_mactype),
