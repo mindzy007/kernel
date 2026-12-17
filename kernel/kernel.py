@@ -3474,7 +3474,6 @@ class TaskRow(Row):
             self.reversible = False
             self.right.addWidget(self.revert)
         if not self.reversible and self.apply is not None:
-            self.add_badge(PillLabel("Irreversible"))
             self.sub.setText(self.sub.text().replace(" This cannot be reverted.", "").replace("This cannot be reverted.", "").strip())
         self.toggle = None
         if on_apply is None:
@@ -3501,8 +3500,6 @@ class RunRow(Row):
         super().__init__(title, subtitle)
         self.label = label
         self.sub.setWordWrap(True)
-        if warn:
-            self.add_badge(PillLabel("Irreversible"))
         self.b = Button(label)
         self.b.setCursor(Qt.PointingHandCursor)
         self.b.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
@@ -5529,6 +5526,7 @@ class ComboItemDelegate(QStyledItemDelegate):
     def __init__(self, combo):
         super().__init__(combo)
         self.list_view = combo.view()
+        self.combo = combo
         self.strength = {}
         self.target = None
         self.cursor = QPointF()
@@ -5547,6 +5545,15 @@ class ComboItemDelegate(QStyledItemDelegate):
             self.list_view.viewport().update()
         elif kind == QEvent.Leave:
             self.set_target(None)
+        elif kind == QEvent.MouseButtonPress:
+            self.combo._popup_pressed = True
+        elif kind == QEvent.MouseButtonRelease:
+            if not self.combo._popup_pressed:
+                return True
+            index = self.list_view.indexAt(event.position().toPoint())
+            if index.isValid() and index.flags() & Qt.ItemIsEnabled:
+                self.combo.choose(index.row())
+                return True
         elif kind == QEvent.Hide:
             self.clock.stop()
             self.strength.clear()
@@ -5887,33 +5894,60 @@ class ComboSwitcher(QObject):
     into "close the open one, then open this one". The new dropdown opens only after the mouse button has been
     released and the old one has closed, so a half-finished click can never close it again."""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.hovered = None
+        self.cursor_set = False
+
+    def track_hover(self, pos):
+        active = FluentCombo.open_combo is not None or FluentCombo.pending is not None
+        target = None
+        if active:
+            target = QApplication.widgetAt(pos)
+            while target is not None and not isinstance(target, FluentCombo):
+                target = target.parentWidget()
+            if target is not None and not target.isEnabled():
+                target = None
+        if target is self.hovered:
+            if target is not None:
+                target.glide(target.a_cursor, QPointF(target.mapFromGlobal(pos)), 130, QEasingCurve.OutCubic)
+            return
+        old, self.hovered = self.hovered, target
+        if old is not None and isValid(old) and not (not active and old.rect().contains(old.mapFromGlobal(pos))):
+            hover_go(old.a_hover, old._hover, 0.0)
+        if target is not None:
+            target.a_cursor.stop()
+            target.set_cursor_position(QPointF(target.mapFromGlobal(pos)))
+            hover_go(target.a_hover, target._hover, 1.0)
+            if not self.cursor_set:
+                QApplication.setOverrideCursor(Qt.PointingHandCursor)
+                self.cursor_set = True
+        elif self.cursor_set:
+            QApplication.restoreOverrideCursor()
+            self.cursor_set = False
+
     def eventFilter(self, obj, e):
         kind = e.type()
-        if kind == QEvent.MouseButtonRelease and FluentCombo.pending is not None and not FluentCombo.released:
+        if kind == QEvent.MouseMove:
+            self.track_hover(e.globalPosition().toPoint())
+        if kind == QEvent.MouseButtonRelease and FluentCombo.pending is not None:
             FluentCombo.released = True
             QTimer.singleShot(0, FluentCombo.advance)
             return True
         if kind != QEvent.MouseButtonPress:
             return False
+        FluentCombo.pending = None
         current = FluentCombo.open_combo
-        switching = FluentCombo.pending is not None
-        if not switching and (current is None or not isValid(current) or not current.view().window().isVisible()):
+        if current is None or not isValid(current) or not current.view().window().isVisible():
             FluentCombo.open_combo = None
             return False
         target = QApplication.widgetAt(e.globalPosition().toPoint())
         while target is not None and not isinstance(target, FluentCombo):
             target = target.parentWidget()
         if target is None or target is current or not target.isEnabled():
-            return switching
+            return False
         FluentCombo.pending, FluentCombo.released = target, False
-        if not switching:
-            FluentCombo.old_closed = False
-            QTimer.singleShot(1500, FluentCombo.force_advance)
-            if current._closing:
-                pass
-            else:
-                current._quick = True
-                current.hidePopup()
+        current.dismiss(90)
         return True
 
 
@@ -5923,21 +5957,16 @@ class FluentCombo(QComboBox):
     ZOOM_FROM = 0.965
     open_combo = None
     pending = None
-    released, old_closed = False, False
+    released = False
     _switcher = None
 
     @staticmethod
     def advance():
-        if FluentCombo.pending is not None and FluentCombo.released and FluentCombo.old_closed:
+        """Open the clicked dropdown once the mouse is released and the old one has finished closing."""
+        if FluentCombo.pending is not None and FluentCombo.released and FluentCombo.open_combo is None:
             nxt, FluentCombo.pending = FluentCombo.pending, None
             if isValid(nxt):
                 nxt.showPopup()
-
-    @staticmethod
-    def force_advance():
-        if FluentCombo.pending is not None:
-            FluentCombo.released = FluentCombo.old_closed = True
-            FluentCombo.advance()
 
     def __init__(self):
         super().__init__()
@@ -5945,11 +5974,13 @@ class FluentCombo(QComboBox):
             FluentCombo._switcher = ComboSwitcher(QApplication.instance())
             QApplication.instance().installEventFilter(FluentCombo._switcher)
         self.setCursor(Qt.PointingHandCursor)
+        self.view().setCursor(Qt.PointingHandCursor)
+        self.view().viewport().setCursor(Qt.PointingHandCursor)
         self.setFixedWidth(self.WIDTH)
+        self._popup_pressed = False
         self._hover = 0.0
         self._cursor_pos = QPointF()
         self._closing = False
-        self._quick = False
         self._progress = 1.0
         self._fx = []
         self.zoom_from_bottom = False
@@ -6046,8 +6077,29 @@ class FluentCombo(QComboBox):
     def wheelEvent(self, e):
         e.ignore()
 
+    def sync_hover(self):
+        if not isValid(self):
+            return
+        at = QCursor.pos()
+        over = QApplication.widgetAt(at)
+        while over is not None and over is not self:
+            over = over.parentWidget()
+        if over is self:
+            self.a_cursor.stop()
+            self.set_cursor_position(QPointF(self.mapFromGlobal(at)))
+            hover_go(self.a_hover, self._hover, 1.0)
+        else:
+            hover_go(self.a_hover, self._hover, 0.0)
+
+    def choose(self, row):
+        self.hidePopup()
+        self.setCurrentIndex(row)
+        self.activated.emit(row)
+        self.textActivated.emit(self.itemText(row))
+
     def showPopup(self):
         popup = self.view().window()
+        self._popup_pressed = False
         FluentCombo.open_combo = self
         self._closing = False
         self._backdrop.blur = blurred(self.window().grab(), radius=16)
@@ -6066,15 +6118,12 @@ class FluentCombo(QComboBox):
         self.fade_popup(1.0, self.FADE_IN_MS)
 
     def hidePopup(self):
+        self.dismiss(self.FADE_OUT_MS)
+
+    def dismiss(self, ms):
         popup = self.view().window()
-        if self._closing or not popup.isVisible():
-            self._closing = False
-            self._fade.stop()
-            super().hidePopup()
-            self.animate_caret(False)
-            if FluentCombo.open_combo is self:
-                FluentCombo.open_combo = None
-            self._open_pending()
+        if not popup.isVisible():
+            self.close_now()
             return
         self._closing = True
         self.animate_caret(False)
@@ -6082,10 +6131,17 @@ class FluentCombo(QComboBox):
             self.set_zoom_effects(True)
             for fx in self._fx:
                 fx.from_bottom = self.zoom_from_bottom
-        self.fade_popup(0.0, 90 if self._quick else self.FADE_OUT_MS)
+        self.fade_popup(0.0, ms)
 
-    def _open_pending(self):
-        FluentCombo.old_closed = True
+    def close_now(self):
+        self._closing = False
+        self._fade.stop()
+        super().hidePopup()
+        self.set_zoom_effects(False)
+        self.animate_caret(False)
+        if FluentCombo.open_combo is self:
+            FluentCombo.open_combo = None
+        QTimer.singleShot(0, self.sync_hover)
         QTimer.singleShot(0, FluentCombo.advance)
 
     def fade_popup(self, target, ms):
@@ -6099,15 +6155,7 @@ class FluentCombo(QComboBox):
 
     def _fade_finished(self):
         if self._closing:
-            self._closing = False
-            super().hidePopup()
-            self.set_zoom_effects(False)
-            self._quick = False
-            if FluentCombo.open_combo is self:
-                FluentCombo.open_combo = None
-            self._open_pending()
-        elif self._progress >= 1.0:
-            self.set_zoom_effects(False)
+            self.close_now()
 
     def set_zoom_effects(self, on):
         for widget in (self.view(), self._backdrop):
@@ -6291,25 +6339,30 @@ class CaptionButton(QAbstractButton):
         fill = QColor(196, 43, 28, int(255 * self.hv)) if close else hover_color(self.hv)
         p.fillRect(self.rect(), fill)
         col = QColor(255, 255, 255) if close and self.hv > 0.5 else QColor(225, 225, 225)
-        p.setPen(QPen(col, 1))
-        cx, cy = self.width() // 2, self.height() // 2
+        p.setRenderHint(QPainter.Antialiasing)
+        # 12 px icons, snapped to the screen's pixel grid so they stay crisp at any display scaling
+        dpr = self.devicePixelRatioF()
+        w = max(1, int(dpr + 0.25)) / dpr
+        box = device_snap(self, QRectF(self.width() / 2 - 6, self.height() / 2 - 6, 12, 12))
+        r = box.adjusted(w / 2, w / 2, -w / 2, -w / 2)
+        pen = QPen(col, w)
+        pen.setCapStyle(Qt.FlatCap)
+        p.setPen(pen)
         if self.kind == "min":
-            p.drawLine(cx - 5, cy, cx + 5, cy)
+            y = device_snap(self, QRectF(box.left(), self.height() / 2, 12, 1)).top()
+            p.fillRect(QRectF(box.left(), y, box.width(), w), col)
         elif self.kind == "max":
-            p.drawRect(cx - 5, cy - 5, 9, 9)
+            p.drawRoundedRect(r, 1.5, 1.5)
         elif self.kind == "restore":
-            p.drawRect(cx - 5, cy - 3, 8, 8)
-            p.drawLine(cx - 3, cy - 5, cx + 5, cy - 5)
-            p.drawLine(cx + 5, cy - 5, cx + 5, cy + 3)
+            p.drawRoundedRect(r.adjusted(0, 2, -2, 0), 1.5, 1.5)
+            back = QPainterPath(QPointF(r.left() + 2, r.top()))
+            back.lineTo(r.right() - 2, r.top())
+            back.quadTo(r.right(), r.top(), r.right(), r.top() + 2)
+            back.lineTo(r.right(), r.bottom() - 2)
+            p.drawPath(back)
         else:
-            p.setRenderHint(QPainter.Antialiasing)
-            pen = QPen(col, 1.15)
-            pen.setCapStyle(Qt.FlatCap)
-            p.setPen(pen)
-            c, d = QPointF(cx, cy), 4.5
-            p.drawLine(QPointF(c.x() - d, c.y() - d), QPointF(c.x() + d, c.y() + d))
-            p.drawLine(QPointF(c.x() + d, c.y() - d), QPointF(c.x() - d, c.y() + d))
-
+            p.drawLine(r.topLeft(), r.bottomRight())
+            p.drawLine(r.topRight(), r.bottomLeft())
 
 
 class TitleBar(QWidget):
