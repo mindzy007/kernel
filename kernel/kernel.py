@@ -1414,6 +1414,8 @@ def icon_ink(icon):
 
 
 class Button(AnimButton):
+    inert = False
+    TIP_TEXT = "Item cannot be reverted"
     KINDS = {
         "ghost": dict(base=(23, 23, 23), text=(226, 226, 226), size=15, weight=QFont.Normal,
                       px=22, py=11, r=11, dis=(13, 13, 13), dis_text=(90, 90, 90)),
@@ -1451,6 +1453,51 @@ class Button(AnimButton):
     def _set_swap(self, v):
         self._swap = float(v)
         self.update()
+
+    def set_inert(self, inert):
+        self.inert = inert
+        self.setFocusPolicy(Qt.NoFocus if inert else Qt.StrongFocus)
+        self.setCursor(Qt.ArrowCursor if inert else Qt.PointingHandCursor)
+        if inert:
+            hover_go(self.a_hover, self._hover, 0.0)
+        else:
+            self.hide_tip()
+        self.update()
+
+    def show_tip(self):
+        host = self.parentWidget()
+        while host is not None and not isinstance(host, QScrollArea):
+            host = host.parentWidget()
+        content = host.widget() if host is not None else self.window()
+        tip = getattr(self, "_tip", None)
+        if tip is None or not isValid(tip) or tip.parentWidget() is not content:
+            tip = self._tip = CopyPop(content, self.TIP_TEXT)
+            tip.anim.setDuration(2200)
+        at = self.mapToGlobal(QPoint(self.width() // 2, 0))
+        tip.pop(at.x(), at.y() + 6)
+
+    def hide_tip(self):
+        tip = getattr(self, "_tip", None)
+        if tip is not None and isValid(tip):
+            tip.anim.stop()
+            tip.hide()
+
+    def enterEvent(self, e):
+        if self.inert:
+            self.show_tip()
+            QPushButton.enterEvent(self, e)
+            return
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hide_tip()
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, e):
+        if self.inert:
+            e.accept()
+            return
+        super().mousePressEvent(e)
 
     def _content_key(self):
         return (self.text(), self.icon().cacheKey())
@@ -1676,7 +1723,7 @@ class Button(AnimButton):
         on = self.isEnabled()
         lit = self.kind == "pill" and self.isChecked()
         if lit:
-            base, text = (52, 52, 52), (226, 226, 226)
+            base, text = (28, 28, 28), (226, 226, 226)
         else:
             base, text = k["base"], k["text"]
         # fade to the disabled colours rather than jumping, so the click flash is seen first
@@ -1706,7 +1753,7 @@ class Button(AnimButton):
         if on and not lit:
             inner = QPainterPath()
             inner.addPath(squircle(r.adjusted(1, 1, -1, -1), k["r"] - 1))
-            wash = QColor("#232323")
+            wash = QColor("#1b1b1b" if self.kind == "pill" else "#232323")
             wash.setAlphaF(max(0.0, min(1.0, self._hover)))
             p.fillPath(inner, wash)
         edge = QPainterPath()
@@ -3415,7 +3462,7 @@ class TaskRow(Row):
         if self.apply is not None and self.revert is None:
             self.revert = Button("Revert")
             self.revert.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
-            self.revert.setEnabled(False)
+            self.revert.set_inert(True)
             self.reversible = False
             self.right.addWidget(self.revert)
         if not self.reversible and self.apply is not None:
@@ -3432,11 +3479,11 @@ class TaskRow(Row):
         if self.always:
             self.apply.setText("Apply")
             self.apply.setEnabled(True)
-            self.revert.setEnabled(self.reversible)
+            self.revert.set_inert(not self.reversible)
             return
         self.apply.setText("Applied" if active else "Apply")
         self.apply.setEnabled(not active)
-        self.revert.setEnabled(active and self.reversible)
+        self.revert.set_inert(not (active and self.reversible))
 
 
 class RunRow(Row):
@@ -3456,7 +3503,7 @@ class RunRow(Row):
         if show_revert:
             self.revert = Button("Revert")
             self.revert.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
-            self.revert.setEnabled(False)
+            self.revert.set_inert(True)
             self.right.addWidget(self.revert)
         self.set_active(active)
 
@@ -3470,14 +3517,14 @@ class CopyPop(QWidget):
     is a child of the page content, so it scrolls away with it) and fades out."""
     HOLD_MS, H, RISE = 1300, 28, 6
 
-    def __init__(self, parent):
+    def __init__(self, parent, text="Copied"):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         f = QFont(self.font())
         f.setPixelSize(12)
         f.setWeight(QFont.Medium)
         self.setFont(f)
-        self.text = "Copied"
+        self.text = text
         self.o = 0.0
         self.blur = None
         self.base = QPoint()
