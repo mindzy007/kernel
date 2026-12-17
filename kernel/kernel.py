@@ -2616,6 +2616,16 @@ class PathChip(QWidget):
         self.a_press.setEndValue(end)
         self.a_press.start()
 
+    def draw_scaled(self, p, font, x, baseline, text, box_w):
+        scale = 1.0 - 0.035 * self._press
+        cx, cy = box_w / 2.0, self.height() / 2.0
+        dpr = self.devicePixelRatioF()
+        face = QFont(font)
+        face.setPointSizeF(font.pixelSize() * scale * 72.0 / self.logicalDpiY())
+        face.setHintingPreference(QFont.PreferNoHinting)
+        p.setFont(face)
+        p.drawText(QPointF(cx + (x - cx) * scale, round((cy + (baseline - cy) * scale) * dpr) / dpr), text)
+
     def squish(self, p, box_w):
         scale = 1.0 - 0.035 * self._press
         c = QPointF(box_w / 2.0, self.height() / 2.0)
@@ -2705,11 +2715,10 @@ class PathChip(QWidget):
         p.drawPath(squircle(r, 8))
         p.restore()
         if room > 20:
-            p.setFont(self.font())
             g = int(138 + self.TEXT_LIFT * h)
             p.setPen(QColor(g, g, g))
             baseline = (self.height() - fm.height()) // 2 + fm.ascent()
-            p.drawText(int(self.PAD), baseline, text)
+            self.draw_scaled(p, self.font(), int(self.PAD), baseline, text, box_w)
 
 
 class UpdateBar(QWidget):
@@ -3818,6 +3827,8 @@ class SourceLink(PathChip):
         color = QColor(tone, tone, tone)
         d = float(self.ICON)
         icon = QRectF(self.PAD, (self.height() - d) / 2, d, d).adjusted(0.65, 0.65, -0.65, -0.65)
+        p.save()
+        self.squish(p, self.width())
         pen = QPen(color, 1.3)
         pen.setCapStyle(Qt.RoundCap)
         p.setPen(pen)
@@ -3827,15 +3838,15 @@ class SourceLink(PathChip):
         meridian.moveCenter(icon.center())
         p.drawEllipse(meridian)
         p.drawLine(QPointF(icon.left(), icon.center().y()), QPointF(icon.right(), icon.center().y()))
+        p.restore()
         x = self.PAD + d + self.ICON_GAP
         room = self.width() - x - self.PAD + 2
         text = self.site
         if fm.horizontalAdvance(text) > room:
             text = self.shorten(fm, max(room, 10))
         baseline = (self.height() - fm.height()) // 2 + fm.ascent()
-        p.setFont(self.bold)
         p.setPen(color)
-        p.drawText(int(x), baseline, text)
+        self.draw_scaled(p, self.bold, int(x), baseline, text, self.width())
 
     def mouseReleaseEvent(self, e):
         self._press_to(0.0, 280)
