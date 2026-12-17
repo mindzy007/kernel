@@ -571,6 +571,25 @@ def installed_apps():
     return list(found.values())
 
 
+def install_stamp():
+    """Cheap fingerprint of the Uninstall registry keys (name + last write time). Changes on install or removal."""
+    import winreg
+    path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    stamp = []
+    for hive, view in ((winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
+                       (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+                       (winreg.HKEY_CURRENT_USER, 0)):
+        try:
+            with winreg.OpenKey(hive, path, 0, winreg.KEY_READ | view) as key:
+                for i in range(winreg.QueryInfoKey(key)[0]):
+                    name = winreg.EnumKey(key, i)
+                    with winreg.OpenKey(key, name, 0, winreg.KEY_READ | view) as sub:
+                        stamp.append((int(hive), view, name, winreg.QueryInfoKey(sub)[2]))
+        except OSError:
+            continue
+    return hash(tuple(stamp))
+
+
 SIZE_CACHE = {}
 MODEL_CACHE = {}
 APP_MIN_SIZE = 256 * 1024 ** 2
@@ -7474,6 +7493,12 @@ class Kernel(QWidget):
         self.apps_expanded = False
         self.apps_anim = self.apps_extra = self.apps_more = None
         self.drive_rows = {}
+        self.uninstalling = set()
+        self.uninstall_buttons = {}
+        self.install_seen = self.install_last = install_stamp()
+        self.install_timer = QTimer(self)
+        self.install_timer.timeout.connect(self.check_installs)
+        self.install_timer.start(2000)
         self.uninstall_done.connect(self.on_uninstall_done)
         self.app_removed.connect(self.on_app_removed)
         self.apps_sized.connect(self.on_apps_sized)
@@ -7483,6 +7508,27 @@ class Kernel(QWidget):
 
     def refresh_drives(self):
         self.show_drives(windows_drives())
+
+    def check_installs(self):
+        """Rescan the app list once something was installed or removed outside the app."""
+        if self.stack.currentIndex() != STORAGE or self.isMinimized() or self.uninstalling:
+            return
+        now = install_stamp()
+        settled, self.install_last = now == self.install_last, now
+        if not settled or now == self.install_seen:  # wait until the installer stops writing
+            return
+        self.install_seen = now
+        SIZE_CACHE.clear()  # a size measured mid-install would be too small
+        self.apps_done = False
+        self.refresh_drives()
+
+    def set_uninstall_busy(self, btn, busy):
+        if busy:
+            btn.show_progress(None)
+        else:
+            btn.end_progress(False)
+        btn.lifted = busy
+        btn.setText("Removing" if busy else "Uninstall")
 
     def manage_drive(self, root):
         """Open Windows' own storage settings. Windows has no link to one drive's page, so the system drive
@@ -7501,6 +7547,9 @@ class Kernel(QWidget):
         if app["uri"]:
             os.startfile(app["uri"])
             return
+        key = apps.norm(app["name"])
+        if key in self.uninstalling:
+            return
         if btn.text() != "Confirm":
             btn.setText("Confirm")
 
@@ -7509,18 +7558,17 @@ class Kernel(QWidget):
                     btn.setText("Uninstall")
             QTimer.singleShot(3000, reset)
             return
-        btn.setText("Uninstall")
-        btn.setEnabled(False)
         args, shell = uninstall_command(app)
         try:
             proc = subprocess.Popen(args, shell=shell)
         except OSError:
             btn.setText("Uninstall")
-            btn.setEnabled(True)
             return
-        threading.Thread(target=self.watch_uninstall, args=(app, btn, proc), daemon=True).start()
+        self.uninstalling.add(key)
+        self.set_uninstall_busy(btn, True)
+        threading.Thread(target=self.watch_uninstall, args=(app, proc), daemon=True).start()
 
-    def watch_uninstall(self, app, btn, proc):
+    def watch_uninstall(self, app, proc):
         key = apps.norm(app["name"])
         started = time.time()
         exited = None
@@ -7534,27 +7582,41 @@ class Kernel(QWidget):
                 self.app_removed.emit(app["name"])
                 return
             now = time.time()
+            if proc.poll() in (1223, 1602):  # cancelled by the user
+                break
             if proc.poll() is not None:
                 exited = exited or now
                 if now - exited > 90:
                     break
             elif now - started > 1800:
                 break
-        self.uninstall_done.emit(btn, "Uninstall")
+        self.uninstall_done.emit(app["name"], "Uninstall")
 
     def on_app_removed(self, name):
+        """Fill the bar to the end, then drop the row."""
+        btn = self.uninstall_buttons.get(apps.norm(name))
+        if btn is None or not isValid(btn):
+            self.drop_app(name)
+            return
+        btn.show_progress(1.0)
+        btn.end_progress(True)
+        QTimer.singleShot(700, lambda: self.drop_app(name))
+
+    def drop_app(self, name):
         key = apps.norm(name)
+        self.uninstalling.discard(key)
         for root in list(self.storage_apps):
             self.storage_apps[root] = [a for a in self.storage_apps[root] if apps.norm(a["name"]) != key]
         self.apps_flat = [a for items in self.storage_apps.values() for a in items]
         self.apps_signature = tuple(sorted((a["name"], a["size"]) for a in self.apps_flat))
         self.render_apps()
 
-    def on_uninstall_done(self, btn, text):
-        if not isValid(btn):
-            return
-        btn.setText(text)
-        btn.setEnabled(text == "Uninstall")
+    def on_uninstall_done(self, name, text):
+        key = apps.norm(name)
+        self.uninstalling.discard(key)
+        btn = self.uninstall_buttons.get(key)
+        if btn is not None and isValid(btn):
+            self.set_uninstall_busy(btn, False)
 
     def app_row(self, app, top):
         kind = "Store app" if app["uwp"] else ("Game" if app["game"] else "App")
@@ -7593,6 +7655,10 @@ class Kernel(QWidget):
         u.setCursor(Qt.PointingHandCursor)
         u.setFixedWidth(ROW_ACTION_BUTTON_WIDTH)
         u.clicked.connect(lambda _=False, a=app, b=u: self.uninstall_app(a, b))
+        key = apps.norm(app["name"])
+        self.uninstall_buttons[key] = u
+        if key in self.uninstalling:  # the list was rebuilt mid-uninstall
+            self.set_uninstall_busy(u, True)
         row.right.addWidget(bar)
         row.right.addWidget(sz)
         row.right.addSpacing(14)
@@ -7812,8 +7878,8 @@ class Kernel(QWidget):
             self.apps_sized.emit(gen, group_apps(roots, everything), True)
 
     def on_apps_sized(self, gen, grouped, final):
-        if gen != self.apps_gen:
-            return
+        if gen != self.apps_gen or (not final and self.apps_signature is not None):
+            return  # on a rescan, wait for the full result so rows don't blink out and back
         self.apps_done = final
         self.apps_flat = [a for apps_here in grouped.values() for a in apps_here]
         self.apps_stamp = time.time()

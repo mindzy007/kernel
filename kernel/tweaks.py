@@ -390,9 +390,44 @@ def t_widgets(log):
     log("Task View button hidden.")
 
 
+_CDM = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
+_LOCK_BACKUP = r"Software\kernel\LockScreenBackup"
+LOCK_SCREEN_VALUES = (  # (hive, key, name, clean value)
+    (HKLM, r"SOFTWARE\Policies\Microsoft\Dsh", "DisableWidgetsOnLockScreen", 1),  # weather, news, widgets
+    (HKCU, _CDM, "RotatingLockScreenEnabled", 0),  # Windows Spotlight
+    (HKCU, _CDM, "RotatingLockScreenOverlayEnabled", 0),  # fun facts, tips, ads
+    (HKCU, _CDM, "SubscribedContent-338387Enabled", 0),
+    (HKCU, r"Software\Microsoft\Windows\CurrentVersion\PushNotifications", "LockScreenToastEnabled", 0),
+    (HKCU, r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings",
+     "NOC_GLOBAL_SETTING_ALLOW_TOASTS_ABOVE_LOCK", 0),
+)
+
+
 def t_lock_screen_widgets(log):
-    set_reg(HKLM, r"SOFTWARE\Policies\Microsoft\Dsh", "DisableWidgetsOnLockScreen", 1)
-    log("Widgets disabled on the Windows lock screen.")
+    if _reg(HKCU, _LOCK_BACKUP, "Saved") != 1:  # never overwrite the original settings
+        for hive, path, name, _ in LOCK_SCREEN_VALUES:
+            old = _reg(hive, path, name)
+            if old is None:
+                _delete_reg(HKCU, _LOCK_BACKUP, name)
+            else:
+                set_reg(HKCU, _LOCK_BACKUP, name, old)
+        set_reg(HKCU, _LOCK_BACKUP, "Saved", 1)
+    for hive, path, name, value in LOCK_SCREEN_VALUES:
+        set_reg(hive, path, name, value)
+    log("Lock screen cleaned: widgets, Spotlight, tips and notifications off (sign out or restart to apply).")
+
+
+def _revert_lock_screen(log):
+    saved = _reg(HKCU, _LOCK_BACKUP, "Saved") == 1
+    for hive, path, name, _ in LOCK_SCREEN_VALUES:
+        old = _reg(HKCU, _LOCK_BACKUP, name) if saved else None
+        if old is None:  # it wasn't set before, so removing it restores the Windows default
+            _delete_reg(hive, path, name)
+        else:
+            set_reg(hive, path, name, old)
+        _delete_reg(HKCU, _LOCK_BACKUP, name)
+    _delete_reg(HKCU, _LOCK_BACKUP, "Saved")
+    log("Previous lock screen settings restored (sign out or restart to apply).")
 
 
 def _get_all_ultimate_performance_plans():
@@ -862,8 +897,8 @@ ACTIVE_CHECKS = {
         ("AppsUseLightTheme", "SystemUsesLightTheme"), 0),
     "t_power": _active_power,
     "t_widgets": _active_widgets,
-    "t_lock_screen_widgets": lambda: _reg(
-        HKLM, r"SOFTWARE\Policies\Microsoft\Dsh", "DisableWidgetsOnLockScreen") == 1,
+    "t_lock_screen_widgets": lambda: all(
+        _reg(hive, path, name) == value for hive, path, name, value in LOCK_SCREEN_VALUES),
     "t_time_format": lambda: _reg(HKCU, r"Control Panel\International", "sShortDate") == "MMM d, yyyy",
     "t_end_task": lambda: _reg(
         HKCU, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings",
@@ -941,7 +976,7 @@ def revert_tweak(fn, log):
         _set_widgets_toggle(True, log)
         set_reg(HKCU, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowTaskViewButton", 1)
     elif name == "t_lock_screen_widgets":
-        _delete_reg(HKLM, r"SOFTWARE\Policies\Microsoft\Dsh", "DisableWidgetsOnLockScreen")
+        _revert_lock_screen(log)
     elif name == "t_time_format":
         set_str(HKCU, r"Control Panel\International", "sShortDate", "M/d/yyyy")
         broadcast_setting("intl")
@@ -1238,7 +1273,7 @@ TASKS = [
     ("System", "Enable Group Policy Editor", "Installs pro version of gpeditor on to your system", t_group_policy),
     ("Performance", "Ultimate performance", "Activate the maximum performance power plan", t_power),
     ("Appearance", "Hide Widgets", "Removes the Widgets and Task View buttons from the Windows taskbar", t_widgets),
-    ("Appearance", "Disable lock screen widgets", "Remove widgets from the Windows sign-in screen", t_lock_screen_widgets),
+    ("Appearance", "Clean lock screen", "No weather, news, ads, tips or notifications on the lock screen", t_lock_screen_widgets),
     ("Appearance", "Taskbar date format", "Show the date as MMM d, yyyy (e.g. Dec 31, 2030)", t_time_format),
     ("Appearance", "Enable End Task in taskbar", "Adds 'End task' to the right-click menu of taskbar apps", t_end_task),
     ("Appearance", "Disable Windows sounds", "Sound scheme to 'No Sounds' and no startup chime", t_sounds),
