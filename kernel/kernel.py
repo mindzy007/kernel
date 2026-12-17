@@ -2576,10 +2576,11 @@ class PathChip(QWidget):
     clicked = Signal()
     PAD, GAP, H = 10, 10, 30
     TEXT_LIFT = 34  # how much the text brightens on hover
+    CHIP_WASH, CHIP_EDGE, CHIP_PRESS = 16, 10, 5
 
     def __init__(self, path, dark=False):
         super().__init__()
-        self.path, self._hover, self._dim = path, 0.0, 0.0
+        self.path, self._hover, self._dim, self._press = path, 0.0, 0.0, 0.0
         self.fill_a, self.edge_a = (6, 10) if dark else (14, 14)
         f = QFont(self.font())
         f.setPixelSize(13)
@@ -2596,10 +2597,31 @@ class PathChip(QWidget):
         self.anim.setDuration(160)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.anim.valueChanged.connect(self._set_hover)
+        self.a_press = QVariantAnimation(self)
+        self.a_press.setEasingCurve(QEasingCurve.OutCubic)
+        self.a_press.valueChanged.connect(self._set_press)
 
     def _set_hover(self, v):
         self._hover = float(v)
         self.update()
+
+    def _set_press(self, v):
+        self._press = float(v)
+        self.update()
+
+    def _press_to(self, end, ms):
+        self.a_press.stop()
+        self.a_press.setDuration(ms)
+        self.a_press.setStartValue(self._press)
+        self.a_press.setEndValue(end)
+        self.a_press.start()
+
+    def squish(self, p, box_w):
+        scale = 1.0 - 0.035 * self._press
+        c = QPointF(box_w / 2.0, self.height() / 2.0)
+        p.translate(c)
+        p.scale(scale, scale)
+        p.translate(-c)
 
     def _fade(self, end):
         hover_go(self.anim, self._hover, end)
@@ -2640,8 +2662,17 @@ class PathChip(QWidget):
 
     def leaveEvent(self, e):
         self._fade(0.0)
+        self._press_to(0.0, 280)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._press_to(1.0, 120)
+            e.accept()
+            return
+        super().mousePressEvent(e)
 
     def mouseReleaseEvent(self, e):
+        self._press_to(0.0, 280)
         if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
             self.clicked.emit()
 
@@ -2666,10 +2697,13 @@ class PathChip(QWidget):
             text = self.shorten(fm, max(room, 0))
         tw = fm.horizontalAdvance(text)
         box_w = self.box_width(tw)
+        p.save()
+        self.squish(p, box_w)
         r = device_snap(self, QRectF(0, 0, box_w, self.height()))
-        p.setBrush(QColor(255, 255, 255, int(self.fill_a + HOVER_WASH * h)))
-        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + HOVER_WASH * h)), 1.0 / self.devicePixelRatioF()))
+        p.setBrush(QColor(255, 255, 255, int(self.fill_a + self.CHIP_WASH * h - self.CHIP_PRESS * self._press)))
+        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + self.CHIP_EDGE * h)), 1.0 / self.devicePixelRatioF()))
         p.drawPath(squircle(r, 8))
+        p.restore()
         if room > 20:
             p.setFont(self.font())
             g = int(138 + self.TEXT_LIFT * h)
@@ -3631,6 +3665,7 @@ class TipEffect(QGraphicsEffect):
 
 class HoverTip(CopyPop):
     HOLD_MS = 1000
+    FLASH_IN_MS, FLASH_OUT_MS = 170, 80
     below = False
 
     def __init__(self, parent, text):
@@ -3682,17 +3717,17 @@ class HoverTip(CopyPop):
         self.token += 1
         token = self.token
         if self.isVisible() and self.o > 0.02:
-            self._fade_to(0.0, FluentCombo.FADE_OUT_MS)
-            QTimer.singleShot(FluentCombo.FADE_OUT_MS, lambda: self._flash_now(gx, gy, token))
+            self._fade_to(0.0, self.FLASH_OUT_MS)
+            QTimer.singleShot(self.FLASH_OUT_MS, lambda: self._flash_now(gx, gy, token))
         else:
             self._flash_now(gx, gy, token)
 
     def _flash_now(self, gx, gy, token):
         if isValid(self) and token == self.token:
-            self.show_at(gx, gy)
+            self.show_at(gx, gy, self.FLASH_IN_MS)
             self.hold.start(self.HOLD_MS)
 
-    def show_at(self, gx, gy):
+    def show_at(self, gx, gy, ms=None):
         self.hold.stop()
         self.fade.stop()
         self.hide()
@@ -3702,7 +3737,7 @@ class HoverTip(CopyPop):
         self.place(gx, gy)
         self.raise_()
         self.show()
-        self._fade_to(1.0, FluentCombo.FADE_IN_MS)
+        self._fade_to(1.0, ms or FluentCombo.FADE_IN_MS)
 
     def dismiss(self):
         self.hold.stop()
@@ -3772,10 +3807,13 @@ class SourceLink(PathChip):
         h = self._hover
         p.setOpacity(1.0 - self._dim)
         fm = self.fm
+        p.save()
+        self.squish(p, self.width())
         r = device_snap(self, QRectF(0, 0, self.width(), self.height()))
-        p.setBrush(QColor(255, 255, 255, int(self.fill_a + HOVER_WASH * h)))
-        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + HOVER_WASH * h)), 1.0 / self.devicePixelRatioF()))
+        p.setBrush(QColor(255, 255, 255, int(self.fill_a + self.CHIP_WASH * h - self.CHIP_PRESS * self._press)))
+        p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + self.CHIP_EDGE * h)), 1.0 / self.devicePixelRatioF()))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.restore()
         tone = 150 + int(self.HOVER_LIFT * h)
         color = QColor(tone, tone, tone)
         d = float(self.ICON)
@@ -3800,6 +3838,7 @@ class SourceLink(PathChip):
         p.drawText(int(x), baseline, text)
 
     def mouseReleaseEvent(self, e):
+        self._press_to(0.0, 280)
         if e.button() == Qt.LeftButton and self.url and self.rect().contains(e.position().toPoint()):
             QApplication.clipboard().setText(self.url)
             self.flash_copied(e.globalPosition().toPoint())
