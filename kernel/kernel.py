@@ -1014,8 +1014,8 @@ def hover_go(anim, current, end, ms=None):
 
 
 def hover_color(level, scale=1.0):
-    c = QColor(255, 255, 255)
-    c.setAlphaF(max(0.0, min(1.0, HOVER_WASH * scale * level / 255.0)))
+    c = QColor("#101010")
+    c.setAlphaF(max(0.0, min(1.0, scale * level)))
     return c
 
 
@@ -1263,7 +1263,7 @@ class LogView(QTextEdit):
             if level > 0.001:
                 r = self.box_rect(item)
                 if r is not None:
-                    p.setBrush(QColor(255, 255, 255, int(HOVER_WASH * level)))
+                    p.setBrush(hover_color(level))
                     p.drawPath(squircle(r, 14))
         p.end()
         super().paintEvent(e)
@@ -1415,7 +1415,7 @@ def icon_ink(icon):
 
 class Button(AnimButton):
     KINDS = {
-        "ghost": dict(base=(17, 17, 17), text=(226, 226, 226), size=15, weight=QFont.Normal,
+        "ghost": dict(base=(23, 23, 23), text=(226, 226, 226), size=15, weight=QFont.Normal,
                       px=22, py=11, r=11, dis=(13, 13, 13), dis_text=(90, 90, 90)),
     }
     KINDS["pill"] = KINDS["ghost"]
@@ -1706,10 +1706,12 @@ class Button(AnimButton):
         if on and not lit:
             inner = QPainterPath()
             inner.addPath(squircle(r.adjusted(1, 1, -1, -1), k["r"] - 1))
-            self.spotlight(p, inner, 95, BUTTON_GLOW)
+            wash = QColor("#232323")
+            wash.setAlphaF(max(0.0, min(1.0, self._hover)))
+            p.fillPath(inner, wash)
         edge = QPainterPath()
         edge.addPath(squircle(line, k["r"]))
-        p.setPen(QPen(QColor(255, 255, 255, 14), hair))
+        p.setPen(QPen(QColor("#181818"), hair))
         p.drawPath(edge)
         p.restore()
         p.setPen(QColor(*text))

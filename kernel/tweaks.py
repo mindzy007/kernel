@@ -403,6 +403,14 @@ LOCK_SCREEN_VALUES = (  # (hive, key, name, clean value)
 )
 
 
+LOCK_SCREEN_RESTORE = {
+    "RotatingLockScreenOverlayEnabled": 1,
+    "SubscribedContent-338387Enabled": 1,
+    "LockScreenToastEnabled": 1,
+    "NOC_GLOBAL_SETTING_ALLOW_TOASTS_ABOVE_LOCK": 1,
+}
+
+
 def t_lock_screen_widgets(log):
     if _reg(HKCU, _LOCK_BACKUP, "Saved") != 1:  # never overwrite the original settings
         for hive, path, name, _ in LOCK_SCREEN_VALUES:
@@ -421,7 +429,9 @@ def _revert_lock_screen(log):
     saved = _reg(HKCU, _LOCK_BACKUP, "Saved") == 1
     for hive, path, name, _ in LOCK_SCREEN_VALUES:
         old = _reg(HKCU, _LOCK_BACKUP, name) if saved else None
-        if old is None:  # it wasn't set before, so removing it restores the Windows default
+        if old is None and name in LOCK_SCREEN_RESTORE:
+            set_reg(hive, path, name, LOCK_SCREEN_RESTORE[name])
+        elif old is None:  # it wasn't set before, so removing it restores the Windows default
             _delete_reg(hive, path, name)
         else:
             set_reg(hive, path, name, old)
