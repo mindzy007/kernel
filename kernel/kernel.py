@@ -7731,7 +7731,7 @@ class Kernel(QWidget):
                      is_active(fn), warn=show_revert and fn.__name__ not in ("t_system_repair", "t_nvidia_cache"), show_revert=show_revert,
                      label="Apply" if fn.__name__ == "t_nvidia_cache" else "Run")
         if fn.__name__ == "t_system_repair":
-            row.add_badge(PillLabel("May take a few minutes", (255, 152, 0), (255, 176, 66)))
+            row.b.warns, row.b.TIP_TEXT = True, "May take a few minutes"
         self.action_rows.append((row, fn))
         return row
 
