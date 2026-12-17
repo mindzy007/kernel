@@ -852,7 +852,7 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
-CORNER_SMOOTHING = 0.6
+CORNER_SMOOTHING = 1.0
 
 
 def squircle(rect, radius, smoothing=CORNER_SMOOTHING):
@@ -1480,9 +1480,13 @@ class Button(AnimButton):
         if tip is not None and isValid(tip):
             tip.dismiss()
 
+    def tip_due(self):
+        if self.inert and self.underMouse():
+            self.show_tip()
+
     def enterEvent(self, e):
         if self.inert:
-            self.show_tip()
+            QTimer.singleShot(150, self.tip_due)
             QPushButton.enterEvent(self, e)
             return
         super().enterEvent(e)
@@ -1490,6 +1494,12 @@ class Button(AnimButton):
     def leaveEvent(self, e):
         self.hide_tip()
         super().leaveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self.inert:
+            QPushButton.mouseMoveEvent(self, e)
+            return
+        super().mouseMoveEvent(e)
 
     def mousePressEvent(self, e):
         if self.inert:
@@ -3624,21 +3634,25 @@ class HoverTip(CopyPop):
         self.fade.setEndValue(end)
         self.fade.start()
 
-    def show_at(self, gx, gy):
+    def place(self, gx, gy):
         win, content = self.window(), self.parentWidget()
-        self.fade.stop()
-        self.hide()
-        self.blur = blurred(win.grab(), radius=16)
         w, h = self.width(), self.height()
         at = content.mapFromGlobal(QPoint(gx, gy))
         x = max(8, min(at.x() - w // 2, content.width() - w - 8))
-        y = at.y() - h - 14
+        y = at.y() - h - 10
         if win.mapFromGlobal(content.mapToGlobal(QPoint(x, y))).y() < TITLEBAR_H + 6:
-            y = at.y() + 18
+            y = at.y() + 22
         self.base = QPoint(x, y)
         self.src = win.mapFromGlobal(content.mapToGlobal(self.base))
-        self.o = 0.0
         self.move(self.base)
+        self.update()
+
+    def show_at(self, gx, gy):
+        self.fade.stop()
+        self.hide()
+        self.blur = blurred(self.window().grab(), radius=16)
+        self.o = 0.0
+        self.place(gx, gy)
         self.raise_()
         self.show()
         self._fade_to(1.0, self.IN_MS)
@@ -5511,10 +5525,12 @@ class ComboItemDelegate(QStyledItemDelegate):
     ROW, GAP = 36, 5
     SELECTED_FILL = 32
     FADE_IN_MS, FADE_OUT_MS = 220, 320
+    REVEAL_DELAY, REVEAL_STAGGER, REVEAL_MS = 70, 38, 240
 
     def __init__(self, combo):
         super().__init__(combo)
         self.list_view = combo.view()
+        self.opened = None
         self.strength = {}
         self.target = None
         self.cursor = QPointF()
@@ -5533,11 +5549,24 @@ class ComboItemDelegate(QStyledItemDelegate):
             self.list_view.viewport().update()
         elif kind == QEvent.Leave:
             self.set_target(None)
+        elif kind == QEvent.Show:
+            self.opened = time.monotonic()
+            if not self.clock.isActive():
+                self.last = self.opened
+                self.clock.start()
         elif kind == QEvent.Hide:
             self.clock.stop()
             self.strength.clear()
             self.target = None
+            self.opened = None
         return False
+
+    def text_alpha(self, row):
+        if self.opened is None:
+            return 1.0
+        t = (time.monotonic() - self.opened) * 1000 - self.REVEAL_DELAY - row * self.REVEAL_STAGGER
+        u = max(0.0, min(1.0, t / self.REVEAL_MS))
+        return (1.0 - math.cos(math.pi * u)) / 2.0
 
     def set_target(self, row):
         self.target = row
@@ -5562,6 +5591,12 @@ class ComboItemDelegate(QStyledItemDelegate):
                 self.strength[row] = s
             else:
                 self.strength.pop(row, None)
+        if self.opened is not None:
+            rows = self.list_view.model().rowCount()
+            if (now - self.opened) * 1000 > self.REVEAL_DELAY + rows * self.REVEAL_STAGGER + self.REVEAL_MS:
+                self.opened = None
+            else:
+                busy = True
         self.list_view.viewport().update()
         if not busy:
             self.clock.stop()
@@ -5594,6 +5629,7 @@ class ComboItemDelegate(QStyledItemDelegate):
         text_rect = rect.adjusted(14, 0, -14, 0)
         text = elide_keep_tail(QFontMetrics(font), str(index.data(Qt.DisplayRole) or ""),
                                index.data(COMBO_TAIL_ROLE), int(text_rect.width()))
+        p.setOpacity(self.text_alpha(index.row()))
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, text)
         p.restore()
 
@@ -5939,8 +5975,9 @@ class FluentCombo(QComboBox):
         self.a_caret.setEasingCurve(bezier_curve(0.4, 0.0, 0.2, 1.0))
         self.a_caret.valueChanged.connect(self._set_caret)
         self._text_alpha = 1.0
+        self._seen = None
         self.a_text = QVariantAnimation(self)
-        self.a_text.setEasingCurve(QEasingCurve.OutCubic)
+        self.a_text.setEasingCurve(QEasingCurve.Linear)
         self.a_text.valueChanged.connect(self._set_text_alpha)
         self.activated.connect(lambda _i: self.fade_in_text())
         self.setMouseTracking(True)
@@ -5980,10 +6017,13 @@ class FluentCombo(QComboBox):
         self.update()
 
     def fade_in_text(self):
+        now = (self.currentText(), self.itemData(self.currentIndex(), COMBO_TAIL_ROLE))
+        if self._seen is None or self._seen == now:
+            return
         self.a_text.stop()
         self.a_text.setStartValue(0.0)
         self.a_text.setEndValue(1.0)
-        self.a_text.setDuration(260)
+        self.a_text.setDuration(380)
         self.a_text.start()
 
     def _set_caret(self, v):
@@ -6135,10 +6175,20 @@ class FluentCombo(QComboBox):
         tf.setHintingPreference(QFont.PreferNoHinting)
         p.setFont(tf)
         p.setPen(QColor(TEXT))
-        p.setOpacity(self._text_alpha)
-        shown = elide_keep_tail(QFontMetrics(tf), self.currentText(), self.itemData(self.currentIndex(), COMBO_TAIL_ROLE),
-                                max(0, self.width() - 18 - 34))
-        p.drawText(QRectF(18, 0, max(0, self.width() - 18 - 34), self.height()), Qt.AlignVCenter | Qt.AlignLeft, shown)
+        room = max(0, self.width() - 18 - 34)
+        text_rect = QRectF(18, 0, room, self.height())
+        metrics = QFontMetrics(tf)
+        now = (self.currentText(), self.itemData(self.currentIndex(), COMBO_TAIL_ROLE))
+        x = self._text_alpha
+        if x >= 1.0 or self._seen is None:
+            self._seen = now
+            layers = ((now, 1.0),)
+        else:
+            layers = ((self._seen, 1.0 - min(1.0, x / 0.4)), (now, max(0.0, (x - 0.4) / 0.6)))
+        for (text, tail), alpha in layers:
+            if alpha > 0.01:
+                p.setOpacity(alpha)
+                p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elide_keep_tail(metrics, text, tail, room))
         p.setOpacity(1.0)
         arrow_alpha = int(122 + (200 - 122) * h)
         pen = QPen(QColor(arrow_alpha, arrow_alpha, arrow_alpha), 1.6)
