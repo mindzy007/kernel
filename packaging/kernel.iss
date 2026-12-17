@@ -35,7 +35,14 @@ Source: "..\dist\Kernel\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversio
 Source: "..\redist\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: pawnio; Check: not PawnIOInstalled
 #endif
 
+; Folders left behind by older versions.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\installers"
+Type: filesandordirs; Name: "{app}\apps"
+
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\installers"
+Type: filesandordirs; Name: "{app}\apps"
 Type: filesandordirs; Name: "{app}\updates"
 Type: filesandordirs; Name: "{app}\npi"
 Type: filesandordirs; Name: "{app}\tmp"
