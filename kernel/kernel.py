@@ -2616,17 +2616,25 @@ class PathChip(QWidget):
         self.a_press.setEndValue(end)
         self.a_press.start()
 
-    def draw_scaled(self, p, font, x, baseline, text, box_w):
-        scale = 1.0 - 0.035 * self._press
-        cx, cy = box_w / 2.0, self.height() / 2.0
+    def canvas(self):
         dpr = self.devicePixelRatioF()
-        face = QFont(font)
-        face.setPointSizeF(font.pixelSize() * scale * 72.0 / self.logicalDpiY())
-        face.setHintingPreference(QFont.PreferNoHinting)
-        p.setFont(face)
-        middle = x + QFontMetricsF(font).horizontalAdvance(text) / 2.0
-        left = cx + (middle - cx) * scale - QFontMetricsF(face).horizontalAdvance(text) / 2.0
-        p.drawText(QPointF(left, round((cy + (baseline - cy) * scale) * dpr) / dpr), text)
+        img = QImage(max(1, math.ceil(self.width() * dpr)), max(1, math.ceil(self.height() * dpr)),
+                     QImage.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(Qt.transparent)
+        q = QPainter(img)
+        q.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        return img, q
+
+    def flush(self, img):
+        p = QPainter(self)
+        p.setOpacity(1.0 - self._dim)
+        p.drawImage(0, 0, img)
+
+    def local_rect(self, w):
+        dpr = self.devicePixelRatioF()
+        return QRectF(QPointF(0.5 / dpr, 0.5 / dpr),
+                      QPointF((math.floor(w * dpr) - 0.5) / dpr, (math.floor(self.height() * dpr) - 0.5) / dpr))
 
     def squish(self, p, box_w):
         scale = 1.0 - 0.035 * self._press
@@ -2695,10 +2703,8 @@ class PathChip(QWidget):
         return min(self.width(), self.PAD * 2 + text_w)
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        img, p = self.canvas()
         h = self._hover
-        p.setOpacity(1.0 - self._dim)
         fm = self.fm
         if self.natural_width() != getattr(self, "_hinted", None):
             QTimer.singleShot(0, self.updateGeometry)
@@ -2711,16 +2717,19 @@ class PathChip(QWidget):
         box_w = self.box_width(tw)
         p.save()
         self.squish(p, box_w)
-        r = device_snap(self, QRectF(0, 0, box_w, self.height()))
+        r = self.local_rect(box_w)
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + self.CHIP_WASH * h - self.CHIP_PRESS * self._press)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + self.CHIP_EDGE * h)), 1.0 / self.devicePixelRatioF()))
         p.drawPath(squircle(r, 8))
-        p.restore()
         if room > 20:
+            p.setFont(self.font())
             g = int(138 + self.TEXT_LIFT * h)
             p.setPen(QColor(g, g, g))
             baseline = (self.height() - fm.height()) // 2 + fm.ascent()
-            self.draw_scaled(p, self.font(), int(self.PAD), baseline, text, box_w)
+            p.drawText(int(self.PAD), baseline, text)
+        p.restore()
+        p.end()
+        self.flush(img)
 
 
 class UpdateBar(QWidget):
@@ -3813,24 +3822,19 @@ class SourceLink(PathChip):
         return fm.elidedText(self.site, Qt.ElideRight, room)
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        img, p = self.canvas()
         h = self._hover
-        p.setOpacity(1.0 - self._dim)
         fm = self.fm
         p.save()
         self.squish(p, self.width())
-        r = device_snap(self, QRectF(0, 0, self.width(), self.height()))
+        r = self.local_rect(self.width())
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + self.CHIP_WASH * h - self.CHIP_PRESS * self._press)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + self.CHIP_EDGE * h)), 1.0 / self.devicePixelRatioF()))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        p.restore()
         tone = 150 + int(self.HOVER_LIFT * h)
         color = QColor(tone, tone, tone)
         d = float(self.ICON)
         icon = QRectF(self.PAD, (self.height() - d) / 2, d, d).adjusted(0.65, 0.65, -0.65, -0.65)
-        p.save()
-        self.squish(p, self.width())
         pen = QPen(color, 1.3)
         pen.setCapStyle(Qt.RoundCap)
         p.setPen(pen)
@@ -3840,7 +3844,6 @@ class SourceLink(PathChip):
         meridian.moveCenter(icon.center())
         p.drawEllipse(meridian)
         p.drawLine(QPointF(icon.left(), icon.center().y()), QPointF(icon.right(), icon.center().y()))
-        p.restore()
         x = self.PAD + d + self.ICON_GAP
         room = self.width() - x - self.PAD + 2
         text = self.site
@@ -3848,7 +3851,11 @@ class SourceLink(PathChip):
             text = self.shorten(fm, max(room, 10))
         baseline = (self.height() - fm.height()) // 2 + fm.ascent()
         p.setPen(color)
-        self.draw_scaled(p, self.bold, int(x), baseline, text, self.width())
+        p.setFont(self.bold)
+        p.drawText(int(x), baseline, text)
+        p.restore()
+        p.end()
+        self.flush(img)
 
     def mouseReleaseEvent(self, e):
         self._press_to(0.0, 420)
