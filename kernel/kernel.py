@@ -928,18 +928,20 @@ class SquircleOutline(QWidget):
 
 
 class SquircleLineEdit(QLineEdit):
-    def __init__(self, radius=9, fill="#101010", border="#1d1d1d", focus_border="#4a4a4a"):
+    def __init__(self, radius=9, fill="#101010", border="#1d1d1d"):
         super().__init__()
         self.radius = radius
-        self.fill, self.border, self.focus_border = QColor(fill), QColor(border), QColor(focus_border)
+        self.fill, self.border = QColor(fill), QColor(border)
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillPath(squircle(QRectF(self.rect()), self.radius), self.fill)
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, QRectF(self.rect()))
+        p.fillPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), self.radius), self.fill)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(self.focus_border if self.hasFocus() else self.border, 1))
-        p.drawPath(squircle(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self.radius - 0.5))
+        p.setPen(QPen(self.border, hair))
+        p.drawPath(squircle(line, self.radius - 0.5))
         p.end()
         super().paintEvent(e)
 
@@ -1418,7 +1420,7 @@ class Button(AnimButton):
     warns = False   # clickable, but shows the tip too
     TIP_TEXT = "Item cannot be reverted"
     KINDS = {
-        "ghost": dict(base=(23, 23, 23), text=(226, 226, 226), size=15, weight=QFont.Normal,
+        "ghost": dict(base=(20, 20, 20), text=(226, 226, 226), size=15, weight=QFont.Normal,
                       px=22, py=11, r=11, dis=(13, 13, 13), dis_text=(90, 90, 90)),
     }
     KINDS["pill"] = KINDS["ghost"]
@@ -1763,7 +1765,7 @@ class Button(AnimButton):
             self.paint_progress(p, path, r)
         edge = QPainterPath()
         edge.addPath(squircle(line, k["r"]))
-        p.setPen(QPen(QColor("#181818"), hair))
+        p.setPen(QPen(QColor("#1F1F1F"), hair))
         p.drawPath(edge)
         p.restore()
         p.setPen(QColor(*text))
@@ -5985,10 +5987,10 @@ class SegmentedFilter(QWidget):
             line = device_snap(self, r)
             track = QPainterPath()
             track.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), self.RADIUS))
-            p.fillPath(track, QColor(17, 17, 17))
+            p.fillPath(track, QColor("#141414"))
             edge = QPainterPath()
             edge.addPath(squircle(line, self.RADIUS))
-            p.setPen(QPen(QColor(255, 255, 255, 14), hair))
+            p.setPen(QPen(QColor("#1F1F1F"), hair))
             p.drawPath(edge)
         inset = self.PAD
         thumb = QRectF(r.left() + inset + self._pos * self.seg_w, r.top() + inset, self.seg_w, r.height() - inset * 2)
@@ -6310,13 +6312,15 @@ class FluentCombo(QComboBox):
         line = device_snap(self, r)
         path = QPainterPath()
         path.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), 11))
-        p.fillPath(path, QColor(17, 17, 17))
+        p.fillPath(path, QColor("#141414"))
         inner = QPainterPath()
         inner.addPath(squircle(r.adjusted(1, 1, -1, -1), 10))
-        draw_spotlight(p, inner, self.rect(), self._cursor_pos, self._hover, 70, DROPDOWN_GLOW)
+        wash = QColor("#232323")
+        wash.setAlphaF(max(0.0, min(1.0, self._hover * (1.0 - self._caret))))
+        p.fillPath(inner, wash)
         edge = QPainterPath()
         edge.addPath(squircle(line, 11))
-        p.setPen(QPen(QColor(255, 255, 255, 14), hair))
+        p.setPen(QPen(QColor("#1F1F1F"), hair))
         p.drawPath(edge)
         p.end()
         h = self._hover
@@ -7455,9 +7459,11 @@ class Kernel(QWidget):
             edit.setAlignment(Qt.AlignCenter)
             fm = edit.fontMetrics()
             edit.setFixedSize(fm.horizontalAdvance("0.00") + 30, fm.height() + 16)
+            metrics = QFontMetricsF(edit.font())
+            drop = max(0, round(metrics.descent() + metrics.capHeight() - metrics.ascent()))
             edit.setStyleSheet(
                 "QLineEdit { background: transparent; border: 1px solid transparent; "
-                "padding: 0 4px; selection-background-color: #444444; }")
+                "padding: %dpx 4px 0 4px; selection-background-color: #444444; }" % drop)
             return edit
 
         def add_slider_row(title, subtitle, value_label, edit, slider):
