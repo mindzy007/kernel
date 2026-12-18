@@ -6577,7 +6577,7 @@ class CaptionButton(QAbstractButton):
             return self.paint_mac()
         p = QPainter(self)
         close = self.kind == "close"
-        fill = QColor(196, 43, 28, int(255 * self.hv)) if close else hover_color(self.hv)
+        fill = QColor(196, 43, 28, int(255 * 0.7 * self.hv)) if close else hover_color(self.hv, 0.5)
         p.fillRect(self.rect(), fill)
         col = QColor(255, 255, 255) if close and self.hv > 0.5 else QColor(225, 225, 225)
         p.setRenderHint(QPainter.Antialiasing)
@@ -7174,6 +7174,8 @@ class Kernel(QWidget):
         head.addStretch()
         clear = Button("Clear completed")
         clear.setCursor(Qt.PointingHandCursor)
+        clear.setFixedWidth(max(ROW_ACTION_BUTTON_WIDTH, QFontMetrics(clear.font()).horizontalAdvance("Clear completed") + 44))
+        clear.setFixedHeight(clear.sizeHint().height())
         clear.clicked.connect(self.clear_finished)
         head.addWidget(clear)
         pl.addLayout(head)
@@ -7582,10 +7584,12 @@ class Kernel(QWidget):
             fm = edit.fontMetrics()
             edit.setFixedSize(fm.horizontalAdvance("0.00") + 30, fm.height() + 16)
             metrics = QFontMetricsF(edit.font())
-            drop = max(0, round(metrics.descent() + metrics.capHeight() - metrics.ascent()))
+            ink = metrics.tightBoundingRect("0123456789")
+            shift = (metrics.descent() - metrics.ascent()) / 2 - ink.center().y()
+            top, bottom = (round(2 * shift), 0) if shift >= 0 else (0, round(-2 * shift))
             edit.setStyleSheet(
                 "QLineEdit { background: transparent; border: 1px solid transparent; "
-                "padding: %dpx 4px 0 4px; selection-background-color: #444444; }" % drop)
+                "padding: %dpx 4px %dpx 4px; selection-background-color: #444444; }" % (top, bottom))
             return edit
 
         def add_slider_row(title, subtitle, value_label, edit, slider):
