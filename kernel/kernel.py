@@ -56,7 +56,8 @@ BG, BORDER, TEXT, MUTED = "#0b0b0b", "#1a1a1a", "#ffffff", "#7a7a7a"
 ROW_ACTION_BUTTON_WIDTH = 96
 PROGRESS_STYLE = "inset"
 CUSTOM_TITLEBAR = True
-TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3, 2, 0, 56
+CAPTION_PAD = 6
+TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3 - 4 + CAPTION_PAD, 2, 0, 56
 TINT = 140
 BAND = 2
 CACHE_MARGIN = 120
@@ -933,7 +934,7 @@ class SquircleLineEdit(QLineEdit):
         self.radius = radius
         self.fill, self.border = QColor(fill), QColor(border)
 
-    def paintEvent(self, e):
+    def paint_frame(self):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         hair = 1.0 / self.devicePixelRatioF()
@@ -943,7 +944,76 @@ class SquircleLineEdit(QLineEdit):
         p.setPen(QPen(self.border, hair))
         p.drawPath(squircle(line, self.radius - 0.5))
         p.end()
+
+    def paintEvent(self, e):
+        self.paint_frame()
         super().paintEvent(e)
+
+
+class CenteredLineEdit(SquircleLineEdit):
+    """Draws its text, selection and caret itself, centred by the visible glyph shapes, so the digits keep one weight and sit in the middle of the box whether or not the field is being edited."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._blink = True
+        self._blinker = QTimer(self)
+        self._blinker.setInterval(max(200, QApplication.cursorFlashTime() // 2))
+        self._blinker.timeout.connect(self._toggle_blink)
+        self.cursorPositionChanged.connect(lambda *_: self._restart_blink())
+
+    def _toggle_blink(self):
+        self._blink = not self._blink
+        self.update()
+
+    def _restart_blink(self):
+        self._blink = True
+        if self.hasFocus():
+            self._blinker.start()
+        self.update()
+
+    def focusInEvent(self, e):
+        super().focusInEvent(e)
+        self._restart_blink()
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self._blinker.stop()
+        self.update()
+
+    def paintEvent(self, e):
+        self.paint_frame()
+        text = self.text()
+        font = self.font()
+        fm = QFontMetricsF(font)
+        dpr = self.devicePixelRatioF()
+        path = QPainterPath()
+        path.addText(0, 0, font, text)
+        ref = QPainterPath()
+        ref.addText(0, 0, font, text or "0")
+        ink = ref.boundingRect()
+        if text:
+            cx = self.width() / 2.0 - ink.center().x()
+        else:
+            cx = self.width() / 2.0
+        x = round(cx * dpr) / dpr
+        y = round((self.height() / 2.0 - ink.center().y()) * dpr) / dpr
+        path.translate(x, y)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        selected = self.hasSelectedText()
+        if selected and self.hasFocus():
+            start = self.selectionStart()
+            end = start + len(self.selectedText())
+            x1 = x + fm.horizontalAdvance(text[:start])
+            x2 = x + fm.horizontalAdvance(text[:end])
+            p.fillRect(QRectF(x1, 6, x2 - x1, self.height() - 12), QColor("#444444"))
+        p.fillPath(path, QColor(TEXT))
+        if self.hasFocus() and self._blink and not selected:
+            cur = round((x + fm.horizontalAdvance(text[:self.cursorPosition()])) * dpr) / dpr
+            half = fm.height() * 0.45
+            p.setPen(QPen(QColor(TEXT), 1.0 / dpr))
+            p.drawLine(QPointF(cur, self.height() / 2.0 - half), QPointF(cur, self.height() / 2.0 + half))
+        p.end()
 
 
 def draw_spotlight(p, path, rect, center, strength, radius, alpha):
@@ -6521,7 +6591,10 @@ class CaptionButton(QAbstractButton):
 
     def set_style(self, name):
         self.style_name = name
-        self.setFixedSize(34 if name == "mac" else 46, TITLEBAR_H)
+        if name == "mac":
+            self.setFixedSize(34, TITLEBAR_H)
+        else:
+            self.setFixedSize(46 - (4 if self.kind == "close" else 0), TITLEBAR_H - 2 * CAPTION_PAD)
         self.update()
 
     def _set_hover(self, v):
@@ -6577,14 +6650,15 @@ class CaptionButton(QAbstractButton):
             return self.paint_mac()
         p = QPainter(self)
         close = self.kind == "close"
-        fill = QColor(196, 43, 28, int(255 * 0.7 * self.hv)) if close else hover_color(self.hv, 0.5)
-        p.fillRect(self.rect(), fill)
-        col = QColor(255, 255, 255) if close and self.hv > 0.5 else QColor(225, 225, 225)
+        fill = QColor(196, 43, 28, int(255 * 0.7 * self.hv)) if close else QColor(255, 255, 255, int(22 * self.hv))
         p.setRenderHint(QPainter.Antialiasing)
+        shape = QRectF(self.rect()).adjusted(4, 0, 0 if close else -4, 0)
+        p.fillPath(squircle(shape, 9), fill)
+        col = QColor(255, 255, 255) if close and self.hv > 0.5 else QColor(225, 225, 225)
         # 12 px icons, snapped to the screen's pixel grid so they stay crisp at any display scaling
         dpr = self.devicePixelRatioF()
         w = max(1, int(dpr + 0.25)) / dpr
-        box = device_snap(self, QRectF(self.width() / 2 - 6, self.height() / 2 - 6, 12, 12))
+        box = device_snap(self, QRectF(shape.center().x() - 6, self.height() / 2 - 6, 12, 12))
         r = box.adjusted(w / 2, w / 2, -w / 2, -w / 2)
         pen = QPen(col, w)
         pen.setCapStyle(Qt.FlatCap)
@@ -6602,6 +6676,9 @@ class CaptionButton(QAbstractButton):
             back.lineTo(r.right(), r.bottom() - 2)
             p.drawPath(back)
         else:
+            cross = QPen(col, w * 1.3)
+            cross.setCapStyle(Qt.FlatCap)
+            p.setPen(cross)
             p.drawLine(r.topLeft(), r.bottomRight())
             p.drawLine(r.topRight(), r.bottomLeft())
 
@@ -6669,6 +6746,8 @@ class TitleBar(QWidget):
             b.set_style(name)
         self.cap_pad.setFixedWidth(3 if name == "mac" else 0)
         lay = self.layout()
+        pad = 0 if name == "mac" else CAPTION_PAD
+        lay.setContentsMargins(0, pad, pad, pad)
         order = (self.b_max, self.b_min, self.b_close) if name == "mac" else (self.b_min, self.b_max, self.b_close)
         for b in order:
             lay.removeWidget(b)
@@ -7574,7 +7653,7 @@ class Kernel(QWidget):
         page.col.addWidget(self.display_status)
 
         def make_input():
-            edit = SquircleLineEdit()
+            edit = CenteredLineEdit()
             edit.setAlignment(Qt.AlignCenter)
             tf = QFont(QApplication.font())
             tf.setPixelSize(15)
