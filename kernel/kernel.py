@@ -75,7 +75,7 @@ QLabel {{ background: transparent; }}
 #section {{ color: {MUTED}; font-size: 13px; padding-left: 13px; }}
 #sidebar {{ background: {SIDEBAR_BG}; border: none; }}
 #footer {{ background: {BG}; border-top: 1px solid {BORDER}; }}
-QLineEdit#search {{ background: #141414; border: 1px solid #1d1d1d; border-radius: 12px;
+QLineEdit#search {{ background: #141414; border: 1px solid #1a1a1a; border-radius: 12px;
                    padding: 13px 16px; font-size: 15px; selection-background-color: #444444; }}
 QLineEdit#search:focus {{ border-color: #4a4a4a; }}
 #row {{ background: transparent; border: none; border-radius: 14px; }}
@@ -928,7 +928,7 @@ class SquircleOutline(QWidget):
 
 
 class SquircleLineEdit(QLineEdit):
-    def __init__(self, radius=9, fill="#101010", border="#1d1d1d"):
+    def __init__(self, radius=9, fill="#101010", border="#1a1a1a"):
         super().__init__()
         self.radius = radius
         self.fill, self.border = QColor(fill), QColor(border)
@@ -1765,7 +1765,7 @@ class Button(AnimButton):
             self.paint_progress(p, path, r)
         edge = QPainterPath()
         edge.addPath(squircle(line, k["r"]))
-        p.setPen(QPen(QColor("#1F1F1F"), hair))
+        p.setPen(QPen(QColor("#1A1A1A"), hair))
         p.drawPath(edge)
         p.restore()
         p.setPen(QColor(*text))
@@ -2150,15 +2150,29 @@ class Bar(QWidget):
 
 class Toggle(QWidget):
     toggled = Signal(bool)
+    W, H, INSET = 46, 26, 3
+    OFF_TRACK, OFF_TRACK_HOVER = (20, 20, 20), (35, 35, 35)
+    ON_TRACK, ON_TRACK_HOVER = (226, 226, 226), (240, 240, 240)
+    OFF_EDGE, OFF_EDGE_HOVER, FOCUS_EDGE = (26, 26, 26), (50, 50, 50), (125, 125, 130)
+    OFF_KNOB, OFF_KNOB_HOVER, ON_KNOB = (138, 138, 142), (184, 184, 188), (20, 20, 20)
 
     def __init__(self):
         super().__init__()
         self.on = False
         self._pos = 0.0
-        self.setFixedSize(46, 26)
+        self._press = 0.0
+        self._down = False
+        self._ring = False
+        self.setFixedSize(self.W, self.H)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setMouseTracking(True)
         self.anim = QPropertyAnimation(self, b"progress", self)
-        self.anim.setDuration(240)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.setDuration(340)
+        self.anim.setEasingCurve(bezier_curve(0.32, 0.72, 0.0, 1.0))
+        self.hov = HoverFade(self)
+        self.a_press = QVariantAnimation(self)
+        self.a_press.valueChanged.connect(self._set_press)
 
     def get_pos(self):
         return self._pos
@@ -2168,6 +2182,18 @@ class Toggle(QWidget):
         self.update()
 
     progress = Property(float, get_pos, set_pos)
+
+    def _set_press(self, v):
+        self._press = float(v)
+        self.update()
+
+    def _press_to(self, end, ms):
+        self.a_press.stop()
+        self.a_press.setDuration(ms)
+        self.a_press.setEasingCurve(QEasingCurve.OutCubic)
+        self.a_press.setStartValue(self._press)
+        self.a_press.setEndValue(end)
+        self.a_press.start()
 
     def set(self, on):
         self.on = on
@@ -2179,32 +2205,96 @@ class Toggle(QWidget):
 
     def set_quiet(self, on):
         self.on = on
+        self.anim.stop()
         self._pos = 1.0 if on else 0.0
         self.update()
 
+    def enterEvent(self, e):
+        if self.isEnabled():
+            self.hov.enter()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hov.leave()
+        super().leaveEvent(e)
+
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and self.isEnabled():
+            self._down = True
+            self._press_to(1.0, 120)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() != Qt.LeftButton or not self._down:
+            return
+        self._down = False
+        self._press_to(0.0, 280)
+        if self.isEnabled() and self.rect().contains(e.position().toPoint()):
             self.set(not self.on)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) and not e.isAutoRepeat() and self.isEnabled():
+            self.set(not self.on)
+        else:
+            super().keyPressEvent(e)
+
+    def focusInEvent(self, e):
+        self._ring = e.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        self.update()
+        super().focusInEvent(e)
+
+    def focusOutEvent(self, e):
+        self._ring = False
+        self.update()
+        super().focusOutEvent(e)
+
+    def changeEvent(self, e):
+        if e.type() == QEvent.EnabledChange:
+            self.setCursor(Qt.PointingHandCursor if self.isEnabled() else Qt.ArrowCursor)
+            if not self.isEnabled():
+                self.hov.leave()
+            self.update()
+        super().changeEvent(e)
+
+    @staticmethod
+    def _mix(a, b, k):
+        return tuple(int(round(a[i] + (b[i] - a[i]) * k)) for i in range(3))
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        t = self._pos
-        track = QColor(int(52 + 203 * t), int(52 + 203 * t), int(56 + 199 * t))
-        knob = QColor(int(142 - 142 * t), int(142 - 142 * t), int(147 - 147 * t))
-        p.setBrush(track)
-        p.drawRoundedRect(QRectF(0, 0, 46, 26), 13, 13)
-        p.setPen(QColor(105, 105, 110) if t < 0.5 else QColor(70, 70, 74))
+        if not self.isEnabled():
+            p.setOpacity(0.4)
+        t, h, pr, mix = self._pos, self.hov.level, self._press, self._mix
+        r = QRectF(self.rect())
+        hair = 1.0 / self.devicePixelRatioF()
+        line = device_snap(self, r)
+        radius = r.height() / 2.0
+        track = mix(mix(self.OFF_TRACK, self.OFF_TRACK_HOVER, h), mix(self.ON_TRACK, self.ON_TRACK_HOVER, h), t)
+        edge = mix(self.OFF_EDGE, self.OFF_EDGE_HOVER, h)
+        edge = mix(edge, track, t)
+        if self._ring:
+            edge = self.FOCUS_EDGE
+        body = QPainterPath()
+        body.addPath(squircle(line.adjusted(-hair / 2, -hair / 2, hair / 2, hair / 2), radius))
+        p.fillPath(body, QColor(*track))
+        outline = QPainterPath()
+        outline.addPath(squircle(line, radius))
+        p.setPen(QPen(QColor(*edge), hair))
+        p.drawPath(outline)
+        p.setPen(QColor(*mix((105, 105, 110), (70, 70, 74), t)))
         f = QFont(self.font())
         f.setPixelSize(10)
         f.setWeight(QFont.Medium)
         p.setFont(f)
-        p.drawText(QRectF(6, 0, 12, 26), Qt.AlignCenter, "O")
-        p.drawText(QRectF(28, 0, 12, 26), Qt.AlignCenter, "I")
-        p.setBrush(knob)
+        p.drawText(QRectF(6, 0, 12, self.H), Qt.AlignCenter, "O")
+        p.drawText(QRectF(28, 0, 12, self.H), Qt.AlignCenter, "I")
+        knob = mix(mix(self.OFF_KNOB, self.OFF_KNOB_HOVER, h), self.ON_KNOB, t)
+        kh = self.H - 2 * self.INSET - 2
+        kw = kh + 4 * pr
+        kx = self.INSET + 1 + (self.W - 2 * self.INSET - 2 - kw) * t
         p.setPen(Qt.NoPen)
-        p.drawEllipse(QRectF(3 + 20 * t, 3, 20, 20))
+        p.setBrush(QColor(*knob))
+        p.drawRoundedRect(QRectF(kx, self.INSET + 1, kw, kh), kh / 2.0, kh / 2.0)
 
 
 class WindowState:
@@ -5990,7 +6080,7 @@ class SegmentedFilter(QWidget):
             p.fillPath(track, QColor("#141414"))
             edge = QPainterPath()
             edge.addPath(squircle(line, self.RADIUS))
-            p.setPen(QPen(QColor("#1F1F1F"), hair))
+            p.setPen(QPen(QColor("#1A1A1A"), hair))
             p.drawPath(edge)
         inset = self.PAD
         thumb = QRectF(r.left() + inset + self._pos * self.seg_w, r.top() + inset, self.seg_w, r.height() - inset * 2)
@@ -6320,7 +6410,7 @@ class FluentCombo(QComboBox):
         p.fillPath(inner, wash)
         edge = QPainterPath()
         edge.addPath(squircle(line, 11))
-        p.setPen(QPen(QColor("#1F1F1F"), hair))
+        p.setPen(QPen(QColor("#1A1A1A"), hair))
         p.drawPath(edge)
         p.end()
         h = self._hover
@@ -7457,6 +7547,11 @@ class Kernel(QWidget):
         def make_input():
             edit = SquircleLineEdit()
             edit.setAlignment(Qt.AlignCenter)
+            tf = QFont(QApplication.font())
+            tf.setPixelSize(15)
+            tf.setStyleStrategy(QFont.PreferAntialias | QFont.NoSubpixelAntialias)
+            tf.setHintingPreference(QFont.PreferNoHinting)
+            edit.setFont(tf)
             fm = edit.fontMetrics()
             edit.setFixedSize(fm.horizontalAdvance("0.00") + 30, fm.height() + 16)
             metrics = QFontMetricsF(edit.font())
