@@ -1336,7 +1336,7 @@ TASKS = [
     ("System", "Enable Group Policy Editor", "Installs pro version of gpeditor on to your system", t_group_policy),
     ("Performance", "Ultimate performance", "Activate the maximum performance power plan", t_power),
     ("Appearance", "Hide Widgets", "Removes the Widgets and Task View buttons from the Windows taskbar", t_widgets),
-    ("Appearance", "Minimal lock screen", "No news, ads or tips on the lock screen.", t_lock_screen_widgets),
+    ("Appearance", "Minimal lock screen", "Removes ads and tips on the lock screen", t_lock_screen_widgets),
     ("Appearance", "Taskbar date format", "Display the date as MMM D, YYYY (e.g. Dec 31, 2050)", t_time_format),
     ("Appearance", "Enable End Task in taskbar", "Adds 'End task' to the right-click menu of taskbar apps", t_end_task),
     ("Appearance", "Disable Windows sounds", "Sound scheme to 'No Sounds' and no startup chime", t_sounds),
