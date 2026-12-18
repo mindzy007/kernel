@@ -2265,6 +2265,7 @@ class Toggle(QWidget):
         if not self.isEnabled():
             p.setOpacity(0.4)
         t, h, pr, mix = self._pos, self.hov.level, self._press, self._mix
+        h = min(1.0, h + 0.35 * pr)
         r = QRectF(self.rect())
         hair = 1.0 / self.devicePixelRatioF()
         line = device_snap(self, r)
@@ -2290,7 +2291,7 @@ class Toggle(QWidget):
         p.drawText(QRectF(28, 0, 12, self.H), Qt.AlignCenter, "I")
         knob = mix(mix(self.OFF_KNOB, self.OFF_KNOB_HOVER, h), self.ON_KNOB, t)
         kh = self.H - 2 * self.INSET - 2
-        kw = kh + 4 * pr
+        kw = kh
         kx = self.INSET + 1 + (self.W - 2 * self.INSET - 2 - kw) * t
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(*knob))
@@ -2855,6 +2856,11 @@ class UpdateBar(QWidget):
 ACTION_W, ACTION_GAP = 95, 8
 
 
+def drop_period(text):
+    text = text.rstrip()
+    return text[:-1] if text.endswith(".") and not text.endswith("..") else text
+
+
 class Row(HoverFrame):
     def add_badge(self, badge):
         """Put a badge after the title, on the same line."""
@@ -2884,7 +2890,7 @@ class Row(HoverFrame):
         self.title_adv = QFontMetrics(title_font).horizontalAdvance(title)
         t.setMinimumWidth(min(self.title_adv + 2, 520))
         self.title_label = t
-        self.sub = QLabel(subtitle)
+        self.sub = QLabel(drop_period(subtitle))
         self.sub.setObjectName("muted")
         self.sub.setWordWrap(True)
         if not subtitle:
@@ -3618,7 +3624,7 @@ class TaskRow(Row):
             self.right.addWidget(self.revert)
         if not self.reversible and self.apply is not None:
             self.apply.warns = True
-            self.sub.setText(self.sub.text().replace(" This cannot be reverted.", "").replace("This cannot be reverted.", "").strip())
+            self.sub.setText(drop_period(self.sub.text().replace(" This cannot be reverted.", "").replace("This cannot be reverted.", "").strip()))
         self.toggle = None
         if on_apply is None:
             self.toggle = Toggle()
@@ -6167,6 +6173,7 @@ class FluentCombo(QComboBox):
     WIDTH = 2 * ACTION_W + ACTION_GAP
     FADE_IN_MS, FADE_OUT_MS = 420, 260
     ZOOM_FROM = 0.965
+    COMMIT_MS = 400
     open_combo = None
     pending = None
     released = False
@@ -6193,6 +6200,10 @@ class FluentCombo(QComboBox):
         self._hover = 0.0
         self._cursor_pos = QPointF()
         self._closing = False
+        self._pending = None
+        self._commit_timer = QTimer(self)
+        self._commit_timer.setSingleShot(True)
+        self._commit_timer.timeout.connect(self._commit)
         self._progress = 1.0
         self._fx = []
         self.zoom_from_bottom = False
@@ -6304,8 +6315,24 @@ class FluentCombo(QComboBox):
             hover_go(self.a_hover, self._hover, 0.0)
 
     def choose(self, row):
+        changed = row != self.currentIndex()
         self.hidePopup()
+        self.blockSignals(True)
         self.setCurrentIndex(row)
+        self.blockSignals(False)
+        self.fade_in_text()
+        changed = changed or (self._pending is not None and self._pending[1])
+        self._pending = (row, changed)
+        self._commit_timer.start(self.COMMIT_MS)
+
+    def _commit(self):
+        if self._pending is None:
+            return
+        row, changed = self._pending
+        self._pending = None
+        if changed:
+            self.currentIndexChanged.emit(row)
+            self.currentTextChanged.emit(self.itemText(row))
         self.activated.emit(row)
         self.textActivated.emit(self.itemText(row))
 
