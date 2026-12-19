@@ -4978,6 +4978,22 @@ class BadgeZoom(QGraphicsEffect):
         painter.restore()
 
 
+NOTIFY_LOG = os.path.join(os.environ.get("APPDATA", ""), "kernel", "notify_debug.log")
+
+
+def notify_trace(event, detail=""):
+    try:
+        os.makedirs(os.path.dirname(NOTIFY_LOG), exist_ok=True)
+        if os.path.exists(NOTIFY_LOG) and os.path.getsize(NOTIFY_LOG) > 262144:
+            os.remove(NOTIFY_LOG)
+        caller = sys._getframe(2).f_code.co_name
+        stamp = f"{time.strftime('%H:%M:%S')}.{int(time.time() * 1000) % 1000:03d}"
+        with open(NOTIFY_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{stamp} [{threading.current_thread().name}] {event} <- {caller} {detail}\n")
+    except Exception:
+        pass
+
+
 class ResultPopup(Panel):
     """Badge that zooms in at the top of the window to say an action ran: a status icon, what ran, what
     happened. It zooms out by itself after 2.5 s; the X or Esc
@@ -5198,6 +5214,8 @@ class ResultPopup(Panel):
         subtitle (like "Step 2/4 · DISM RestoreHealth · 45%"). Ignored unless the badge is showing "working"."""
         if not self.isVisible() or self.ok is not None:
             return
+        if text:
+            notify_trace("progress", f"{fraction:.2f} {text!r}")
         first = self.progress is None
         if fraction <= -1.5:
             self.marquee = True
@@ -5272,6 +5290,7 @@ class ResultPopup(Panel):
     def show_text(self, title, sub, ok=True, fresh=False):
         """fresh: a new event (the badge pops again, even if one is up). Otherwise a badge that is already on
         screen is changed in place: the same event moving from working to its result."""
+        notify_trace("show_text", f"fresh={fresh} ok={ok} {title!r} {sub!r} visible={self.isVisible()} out={self.out} o={self.o:.2f}")
         if self.isVisible() and not self.out and self.o > 0.05:
             if fresh:
                 self.repop(title, sub, ok)
@@ -5292,8 +5311,24 @@ class ResultPopup(Panel):
             if not gliding and self.zoom is None:
                 self.rest()
             return
-        self.morph(title, sub, ok)
+        self.swap(title, sub, ok)
         self.bump()
+
+    def swap(self, title, sub, ok):
+        """A new event while a badge is up: its text replaces the old text at once, so the previous message never
+        lingers or fades out underneath the new one."""
+        self.bar.stop()
+        self.stop_widen()
+        glide = getattr(self, "glide", None)
+        if glide is not None:
+            glide.stop()
+            self.glide = None
+        self.setFixedWidth(self.fill(title, sub, ok))
+        self.home()
+        self.snap()
+        self.tick.start()
+        if self.zoom is None:
+            self.rest()
 
     def bump(self):
         """A quick, slight swell and settle of the badge: feedback that another click landed. Skipped while the
@@ -5353,6 +5388,10 @@ class ResultPopup(Panel):
 
     def reveal(self, title, sub, ok):
         self.stop_widen()
+        glide = getattr(self, "glide", None)
+        if glide is not None:
+            glide.stop()
+            self.glide = None
         self.setFixedWidth(self.fill(title, sub, ok))
         self.snap()
         self.bar.stop()
@@ -5468,6 +5507,7 @@ class ResultPopup(Panel):
             self.tick.start()
 
     def dismiss(self):
+        notify_trace("dismiss", f"visible={self.isVisible()} out={self.out}")
         if self.isVisible() and not self.out:
             self.bar.stop()
             self.animate(self.k, self.OUT, self.o, 0.0, True, 200, QEasingCurve.InCubic)
@@ -7287,8 +7327,8 @@ class Sidebar(QFrame):
 
 class Kernel(QWidget):
     logged = Signal(str)
-    popup_log = Signal(str)
-    tweak_progress = Signal(float, str)
+    popup_log = Signal(int, str)
+    tweak_progress = Signal(int, float, str)
     found = Signal(list)
     icon_ready = Signal(str, QImage)
     specs_ready = Signal(list, str)
@@ -7332,6 +7372,7 @@ class Kernel(QWidget):
             threading.Thread(target=self.icon_loop, daemon=True).start()
         self.anim = None
         self.tweak_job = None
+        self.tweak_run = 0
         self.tweak_key = None
         self.tweak_queue = []
 
@@ -7497,8 +7538,8 @@ class Kernel(QWidget):
                 EdgeGrip(self, Qt.RightEdge | Qt.BottomEdge, Qt.SizeFDiagCursor)]
         self.result_popup = ResultPopup(self)
         self.result_popup.view_log.connect(self.open_log)
-        self.popup_log.connect(self.result_popup.add_line)
-        self.tweak_progress.connect(self.result_popup.show_progress)
+        self.popup_log.connect(self.on_popup_log)
+        self.tweak_progress.connect(self.on_tweak_progress)
         self.confirm_dialog = ConfirmDialog(self)
         self.place_overlay()
 
@@ -10003,6 +10044,7 @@ class Kernel(QWidget):
             return
         key = tuple((fn.__name__, target) for _, fn, target in operations)
         if self.tweak_job and self.tweak_job.active:
+            notify_trace("run_busy", f"key={key} current={self.tweak_key} queued={len(self.tweak_queue)}")
             if key != self.tweak_key and all(key != k for k, _ in self.tweak_queue):
                 self.tweak_queue.append((key, operations))
             if self.result_popup.isVisible():
@@ -10015,6 +10057,9 @@ class Kernel(QWidget):
         names = [name for name, _, _ in operations]
         title = ", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")
         self.tweak_title = title
+        self.tweak_run += 1
+        notify_trace("run_start", f"{title!r} run={self.tweak_run}")
+        run = self.tweak_run
         targets = {target for _, _, target in operations}
         self.tweak_targets = targets
         self.show_result("Applying" if targets == {True} else "Reverting" if targets == {False} else "Working", title, None)
@@ -10022,8 +10067,8 @@ class Kernel(QWidget):
         def work(job):
             def log(msg):
                 job.log(msg)
-                self.popup_log.emit(str(msg))
-            log.progress = lambda fraction, text: self.tweak_progress.emit(-1.0 if fraction is None else float(fraction), str(text))
+                self.popup_log.emit(run, str(msg))
+            log.progress = lambda fraction, text: self.tweak_progress.emit(run, -1.0 if fraction is None else float(fraction), str(text))
             for name, fn, target in operations:
                 log(f"{HEADER_MARK}{'Apply ' if target else 'Revert '}{name}")
                 use_log(log, name)
@@ -10070,9 +10115,21 @@ class Kernel(QWidget):
             self.result_popup.dismiss()
         self.goto(ACTIVITY)
 
+    def on_popup_log(self, run, text):
+        if run == self.tweak_run:
+            self.result_popup.add_line(text)
+
+    def on_tweak_progress(self, run, fraction, text):
+        if run == self.tweak_run:
+            self.result_popup.show_progress(fraction, text)
+
     def tweaks_changed(self):
+        sender = self.sender()
+        if isinstance(sender, Job) and sender is not self.tweak_job:
+            return
         if self.tweak_job and not self.tweak_job.active:
             if getattr(self, "tweak_title", None) is not None:
+                notify_trace("run_finished", f"{self.tweak_title!r} run={self.tweak_run} failed={self.result_popup.failed}")
                 targets = getattr(self, "tweak_targets", {True})
                 if self.result_popup.failed:
                     note = self.result_popup.note
