@@ -6052,6 +6052,36 @@ class FadeOverlay(QWidget):
         p.drawPixmap(0, 0, self.old)
 
 
+class WarningIcon(QWidget):
+    S, GRID = 22, 24.0
+    COLOR = QColor(224, 158, 56)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(self.S, self.S)
+        c, half, n = self.GRID / 2, self.GRID / 2 - 0.5, 4.6
+        pts = QPolygonF()
+        for k in range(241):
+            ang = 2 * math.pi * k / 240
+            cs, sn = math.cos(ang), math.sin(ang)
+            pts.append(QPointF(c + half * math.copysign(abs(cs) ** (2 / n), cs),
+                               c + half * math.copysign(abs(sn) ** (2 / n), sn)))
+        self.shape = pts
+        self.stem = QRectF(11.0, 6.6, 2.0, 7.2)
+        self.dot = QPointF(12.0, 17.0)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(self.S / self.GRID, self.S / self.GRID)
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.COLOR)
+        p.drawPolygon(self.shape)
+        p.setBrush(QColor(255, 255, 255, 245))
+        p.drawRoundedRect(self.stem, 1.0, 1.0)
+        p.drawEllipse(self.dot, 1.2, 1.2)
+
+
 class ConfirmDialog(QWidget):
     PANEL_W = 400
 
@@ -6062,24 +6092,29 @@ class ConfirmDialog(QWidget):
         self.closing = False
         self.panel = Panel(self)
         self.lay = QVBoxLayout(self.panel)
-        self.lay.setContentsMargins(24, 22, 24, 20)
+        self.lay.setContentsMargins(24, 24, 24, 24)
         self.lay.setSpacing(6)
         self.title = TintLabel("", TEXT)
         tf = QFont(self.title.font())
         tf.setPixelSize(18)
         tf.setWeight(QFont.Medium)
         self.title.setFont(tf)
-        self.icon = SystemIcon(self.panel)
-        self.icon.set_ok(False)
+        self.icon = WarningIcon(self.panel)
         head = QHBoxLayout()
-        head.setSpacing(10)
+        head.setSpacing(8)
         head.setContentsMargins(0, 0, 0, 0)
         head.addWidget(self.icon)
         head.addWidget(self.title, 1)
-        self.body = FlatLabel("", 14)
-        self.body.setContentsMargins(self.icon.width() + head.spacing(), 0, 0, 0)
+        self.names = QVBoxLayout()
+        self.names.setContentsMargins(0, 12, 0, 6)
+        self.names.setSpacing(6)
+        self.body = FlatLabel("", 13)
+        note = QVBoxLayout()
+        note.setContentsMargins(0, 0, 0, 0)
+        note.addWidget(self.body)
         self.lay.addLayout(head)
-        self.lay.addWidget(self.body)
+        self.lay.addLayout(self.names)
+        self.lay.addLayout(note)
         self.lay.addSpacing(16)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -6112,10 +6147,19 @@ class ConfirmDialog(QWidget):
         y = max(TITLEBAR_H + 16, (self.height() - h) // 2 - 24)
         self.panel.setGeometry(x, y, w, h)
 
-    def ask(self, title, text, accept, on_accept):
+    def ask(self, title, names, text, accept, on_accept):
         if self.isVisible() and not self.closing:
             return
         self.title.setText(title)
+        _clear_layout(self.names)
+        for name in names:
+            chip = QFrame()
+            chip.setObjectName("nameChip")
+            chip.setStyleSheet("#nameChip { background: rgba(255, 255, 255, 14); border-radius: 10px; }")
+            cl = QVBoxLayout(chip)
+            cl.setContentsMargins(12, 9, 12, 9)
+            cl.addWidget(FlatLabel(name, 15, TEXT))
+            self.names.addWidget(chip)
         self.body.setText(text)
         self.ok_button.setText(accept)
         self.fit_buttons()
@@ -9933,14 +9977,14 @@ class Kernel(QWidget):
         operations = [(name, fn, True) for name, fn in sel]
         risky = self.irreversible_names(operations)
         if risky:
-            names = risky[0] if len(risky) == 1 else ", ".join(risky[:-1]) + " and " + risky[-1]
-            self.ask_confirm("This action cannot be undone", f"{names} cannot be reverted once applied.", "Apply",
+            note = "Once applied, this cannot be reverted." if len(risky) == 1 else "Once applied, these cannot be reverted."
+            self.ask_confirm("This action cannot be undone", risky, note, "Apply",
                              lambda: self.run_operations(operations))
             return
         self.run_operations(operations)
 
-    def ask_confirm(self, title, text, accept, on_accept):
-        self.confirm_dialog.ask(title, text, accept, on_accept)
+    def ask_confirm(self, title, names, text, accept, on_accept):
+        self.confirm_dialog.ask(title, names, text, accept, on_accept)
         if hasattr(self, "titlebar"):
             self.softedge.raise_()
             self.titlebar.raise_()
