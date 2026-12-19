@@ -30,7 +30,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QButtonGroup, QFileDialog, QFrame, QGraphicsBlurEffect, QGraphicsDropShadowEffect, QGraphicsEffect,
     QAbstractScrollArea, QGraphicsOpacityEffect, QLayout,
-    QComboBox, QGridLayout, QGraphicsPixmapItem, QGraphicsScene, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QComboBox, QGridLayout, QGraphicsPixmapItem, QGraphicsScene, QHBoxLayout, QLabel, QLineEdit,
     QPlainTextEdit, QPushButton, QScrollArea, QSlider, QTextEdit, QStackedWidget, QStyle, QStyledItemDelegate, QSizePolicy,
     QVBoxLayout, QWidget,
 )
@@ -6052,6 +6052,136 @@ class FadeOverlay(QWidget):
         p.drawPixmap(0, 0, self.old)
 
 
+class ConfirmDialog(QWidget):
+    PANEL_W = 400
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.on_accept = None
+        self.anim = None
+        self.closing = False
+        self.panel = Panel(self)
+        self.lay = QVBoxLayout(self.panel)
+        self.lay.setContentsMargins(24, 22, 24, 20)
+        self.lay.setSpacing(6)
+        self.title = TintLabel("", TEXT)
+        tf = QFont(self.title.font())
+        tf.setPixelSize(18)
+        tf.setWeight(QFont.Medium)
+        self.title.setFont(tf)
+        self.icon = SystemIcon(self.panel)
+        self.icon.set_ok(False)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.setContentsMargins(0, 0, 0, 0)
+        head.addWidget(self.icon)
+        head.addWidget(self.title, 1)
+        self.body = FlatLabel("", 14)
+        self.body.setContentsMargins(self.icon.width() + head.spacing(), 0, 0, 0)
+        self.lay.addLayout(head)
+        self.lay.addWidget(self.body)
+        self.lay.addSpacing(16)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch()
+        self.cancel_button = Button("Cancel")
+        self.ok_button = Button("Continue")
+        for b in (self.cancel_button, self.ok_button):
+            b.setAutoDefault(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(b.sizeHint().height())
+            row.addWidget(b)
+        self.cancel_button.clicked.connect(lambda _=False: self.finish(False))
+        self.ok_button.clicked.connect(lambda _=False: self.finish(True))
+        self.lay.addLayout(row)
+        self.hide()
+
+    def fit_buttons(self):
+        for b in (self.cancel_button, self.ok_button):
+            b.setFixedWidth(max(ROW_ACTION_BUTTON_WIDTH, QFontMetrics(b.font()).horizontalAdvance(b.text()) + 44))
+
+    def place(self):
+        w = min(self.PANEL_W, self.width() - 48)
+        if w <= 0:
+            return
+        self.lay.invalidate()
+        h = self.lay.heightForWidth(w)
+        if h < 0:
+            h = self.lay.sizeHint().height()
+        x = (self.width() - w) // 2
+        y = max(TITLEBAR_H + 16, (self.height() - h) // 2 - 24)
+        self.panel.setGeometry(x, y, w, h)
+
+    def ask(self, title, text, accept, on_accept):
+        if self.isVisible() and not self.closing:
+            return
+        self.title.setText(title)
+        self.body.setText(text)
+        self.ok_button.setText(accept)
+        self.fit_buttons()
+        self.on_accept = on_accept
+        self.closing = False
+        self.place()
+        self.hide()
+        self.setGraphicsEffect(None)
+        self.panel.bg = blurred(self.parentWidget().grab())
+        self.fade(0.0, 1.0, True)
+        self.raise_()
+        self.cancel_button.setFocus()
+
+    def finish(self, accepted):
+        if self.closing or not self.isVisible():
+            return
+        self.closing = True
+        fx = self.graphicsEffect()
+        start = fx.opacity() if fx is not None and isValid(fx) else 1.0
+        callback = self.on_accept if accepted else None
+        self.on_accept = None
+        self.fade(start, 0.0, False)
+        if callback is not None:
+            QTimer.singleShot(0, callback)
+
+    def fade(self, a, b, show):
+        if self.anim is not None:
+            self.anim.stop()
+        fx = PanelPopEffect(self.panel)
+        fx.set_state(a)
+        self.setGraphicsEffect(fx)
+        self.show()
+        anim = QVariantAnimation(self)
+        anim.setDuration(FluentCombo.FADE_IN_MS if show else FluentCombo.FADE_OUT_MS)
+        anim.setStartValue(a)
+        anim.setEndValue(b)
+        anim.setEasingCurve(bezier_curve(0.16, 1.0, 0.3, 1.0) if show else bezier_curve(0.4, 0.0, 0.2, 1.0))
+        anim.valueChanged.connect(lambda v, fx=fx: fx.set_state(float(v)) if isValid(fx) else None)
+        anim.finished.connect(lambda an=anim, s=show: self.done(an, s))
+        self.anim = anim
+        anim.start()
+
+    def done(self, anim, show):
+        if anim is not self.anim:
+            return
+        self.anim = None
+        self.setGraphicsEffect(None)
+        if not show:
+            self.hide()
+            self.closing = False
+
+    def paintEvent(self, _):
+        QPainter(self).fillRect(self.rect(), QColor(0, 0, 0, 120))
+
+    def mousePressEvent(self, e):
+        if not self.panel.geometry().contains(e.position().toPoint()):
+            self.finish(False)
+        e.accept()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.finish(False)
+        else:
+            super().keyPressEvent(e)
+
+
 class SegmentedFilter(QWidget):
     """Filter switch in the same material as the dropdown: flat dark fill, 1px edge, a soft thumb that glides."""
     activated = Signal(int)
@@ -7321,6 +7451,7 @@ class Kernel(QWidget):
         self.result_popup.view_log.connect(self.open_log)
         self.popup_log.connect(self.result_popup.add_line)
         self.tweak_progress.connect(self.result_popup.show_progress)
+        self.confirm_dialog = ConfirmDialog(self)
         self.place_overlay()
 
     def current_scroll_area(self):
@@ -7370,6 +7501,9 @@ class Kernel(QWidget):
     def place_overlay(self):
         w, h = self.width(), self.height()
         self.overlay.setGeometry(0, 0, w, h)
+        if hasattr(self, "confirm_dialog"):
+            self.confirm_dialog.setGeometry(0, 0, w, h)
+            self.confirm_dialog.place()
         if hasattr(self, "result_popup"):
             self.result_popup.place()
         pw = min(520, w - 48)
@@ -7463,7 +7597,9 @@ class Kernel(QWidget):
         self.place_overlay()
 
     def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape and self.result_popup.isVisible():
+        if e.key() == Qt.Key_Escape and self.confirm_dialog.isVisible():
+            self.confirm_dialog.finish(False)
+        elif e.key() == Qt.Key_Escape and self.result_popup.isVisible():
             self.result_popup.dismiss()
         elif e.key() == Qt.Key_Escape and self.overlay.isVisible():
             self.collapse_downloads()
@@ -9796,12 +9932,20 @@ class Kernel(QWidget):
     def run_tasks(self, sel):
         operations = [(name, fn, True) for name, fn in sel]
         risky = self.irreversible_names(operations)
-        if risky and QMessageBox.warning(
-                self, "This cannot be undone",
-                f"{', '.join(risky)} cannot be reverted once applied. Continue?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+        if risky:
+            names = risky[0] if len(risky) == 1 else ", ".join(risky[:-1]) + " and " + risky[-1]
+            self.ask_confirm("This action cannot be undone", f"{names} cannot be reverted once applied.", "Apply",
+                             lambda: self.run_operations(operations))
             return
         self.run_operations(operations)
+
+    def ask_confirm(self, title, text, accept, on_accept):
+        self.confirm_dialog.ask(title, text, accept, on_accept)
+        if hasattr(self, "titlebar"):
+            self.softedge.raise_()
+            self.titlebar.raise_()
+            for g in self.grips:
+                g.raise_()
 
     def run_reverts(self, sel):
         self.run_operations([(name, fn, False) for name, fn in sel])
