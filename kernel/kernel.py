@@ -5315,20 +5315,51 @@ class ResultPopup(Panel):
         self.bump()
 
     def swap(self, title, sub, ok):
-        """A new event while a badge is up: its text replaces the old text at once, so the previous message never
-        lingers or fades out underneath the new one."""
+        """A new event while a badge is up: the badge glides to the new width, the icon changes, and only the new
+        text fades in. The previous message is gone at once, so it never lingers underneath the new one."""
         self.bar.stop()
         self.stop_widen()
         glide = getattr(self, "glide", None)
         if glide is not None:
             glide.stop()
             self.glide = None
-        self.setFixedWidth(self.fill(title, sub, ok))
-        self.home()
-        self.snap()
-        self.tick.start()
-        if self.zoom is None:
-            self.rest()
+        title_new, sub_new = self.title.toolTip() != title, self.sub.toolTip() != sub
+        w0, w1 = self.width(), self.fill(title, sub, ok, animate=True)
+        self.title.old = self.sub.old = ""
+        self.title.set_progress(0.0 if title_new else 1.0)
+        self.sub.set_progress(0.0 if sub_new else 1.0)
+        self.tick.stop()
+        self.snap(max(w0, w1))
+        self.glide = QVariantAnimation(self)
+        self.glide.setStartValue(0.0)
+        self.glide.setEndValue(1.0)
+        self.glide.setDuration(320)
+        self.glide.setEasingCurve(QEasingCurve.Linear)
+        grow = QEasingCurve(QEasingCurve.OutCubic)
+
+        def step(v):
+            v = float(v)
+            fade = 0.4 + 0.6 * min(1.0, v / 0.7)
+            if title_new:
+                self.title.set_progress(fade)
+            if sub_new:
+                self.sub.set_progress(fade)
+            w = int(round(w0 + (w1 - w0) * grow.valueForProgress(v)))
+            if w != self.width():
+                self.setFixedWidth(w)
+                self.home()
+                self.fit_glass()
+            self.update()
+
+        def finished():
+            self.title.set_progress(1.0)
+            self.sub.set_progress(1.0)
+            self.tick.start()
+            if self.zoom is None:
+                self.rest()
+        self.glide.valueChanged.connect(step)
+        self.glide.finished.connect(finished)
+        self.glide.start()
 
     def bump(self):
         """A quick, slight swell and settle of the badge: feedback that another click landed. Skipped while the
