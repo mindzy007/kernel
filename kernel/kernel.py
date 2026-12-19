@@ -6165,6 +6165,9 @@ class ConfirmDialog(QWidget):
         self.fit_buttons()
         self.on_accept = on_accept
         self.closing = False
+        self.panel.ensurePolished()
+        for w in self.panel.findChildren(QWidget):
+            w.ensurePolished()
         self.place()
         self.hide()
         self.setGraphicsEffect(None)
@@ -6172,6 +6175,7 @@ class ConfirmDialog(QWidget):
         self.fade(0.0, 1.0, True)
         self.raise_()
         self.cancel_button.setFocus()
+        QTimer.singleShot(0, self.place)
 
     def finish(self, accepted):
         if self.closing or not self.isVisible():
