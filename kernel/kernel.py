@@ -56,8 +56,7 @@ BG, BORDER, TEXT, MUTED = "#0b0b0b", "#1a1a1a", "#ffffff", "#7a7a7a"
 ROW_ACTION_BUTTON_WIDTH = 96
 PROGRESS_STYLE = "inset"
 CUSTOM_TITLEBAR = True
-CAPTION_PAD = 6
-TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3 - 4 + CAPTION_PAD, 2, 0, 56
+TITLEBAR_H, CAPTION_W, TITLEBAR_SOFT, SOFT_HOLD, SIDE_FADE = 40, 46 * 3, 2, 0, 56
 TINT = 140
 BAND = 2
 CACHE_MARGIN = 120
@@ -6591,10 +6590,7 @@ class CaptionButton(QAbstractButton):
 
     def set_style(self, name):
         self.style_name = name
-        if name == "mac":
-            self.setFixedSize(34, TITLEBAR_H)
-        else:
-            self.setFixedSize(46 - (4 if self.kind == "close" else 0), TITLEBAR_H - 2 * CAPTION_PAD)
+        self.setFixedSize(34 if name == "mac" else 46, TITLEBAR_H)
         self.update()
 
     def _set_hover(self, v):
@@ -6650,37 +6646,46 @@ class CaptionButton(QAbstractButton):
             return self.paint_mac()
         p = QPainter(self)
         close = self.kind == "close"
-        fill = QColor(196, 43, 28, int(255 * 0.7 * self.hv)) if close else QColor(255, 255, 255, int(22 * self.hv))
-        p.setRenderHint(QPainter.Antialiasing)
-        shape = QRectF(self.rect()).adjusted(4, 0, 0 if close else -4, 0)
-        p.fillPath(squircle(shape, 9), fill)
+        down = self.isDown()
+        if close:
+            fill = QColor(196, 43, 28, int(255 * (0.9 if down else 1.0) * self.hv))
+        else:
+            fill = QColor(255, 255, 255, int(255 * (0.042 if down else 0.061) * self.hv))
+        p.fillRect(self.rect(), fill)
         col = QColor(255, 255, 255) if close and self.hv > 0.5 else QColor(225, 225, 225)
-        # 12 px icons, snapped to the screen's pixel grid so they stay crisp at any display scaling
         dpr = self.devicePixelRatioF()
-        w = max(1, int(dpr + 0.25)) / dpr
-        box = device_snap(self, QRectF(shape.center().x() - 6, self.height() / 2 - 6, 12, 12))
-        r = box.adjusted(w / 2, w / 2, -w / 2, -w / 2)
-        pen = QPen(col, w)
+        o = self.mapTo(self.window(), QPoint(0, 0))
+        ox, oy = o.x() * dpr, o.y() * dpr
+        n = max(8, round(10 * dpr))
+        wp = max(1, int(dpr + 0.25))
+        h = wp / 2
+        rad = 1.5 * dpr
+        L = round(ox + (self.width() * dpr - n) / 2) - ox
+        T = round(oy + (self.height() * dpr - n) / 2) - oy
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(1 / dpr, 1 / dpr)
+        pen = QPen(col, wp)
         pen.setCapStyle(Qt.FlatCap)
         p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
         if self.kind == "min":
-            y = device_snap(self, QRectF(box.left(), self.height() / 2, 12, 1)).top()
-            p.fillRect(QRectF(box.left(), y, box.width(), w), col)
+            p.fillRect(QRectF(L, T + (n - wp) // 2, n, wp), col)
         elif self.kind == "max":
-            p.drawRoundedRect(r, 1.5, 1.5)
+            p.drawRoundedRect(QRectF(L + h, T + h, n - wp, n - wp), rad, rad)
         elif self.kind == "restore":
-            p.drawRoundedRect(r.adjusted(0, 2, -2, 0), 1.5, 1.5)
-            back = QPainterPath(QPointF(r.left() + 2, r.top()))
-            back.lineTo(r.right() - 2, r.top())
-            back.quadTo(r.right(), r.top(), r.right(), r.top() + 2)
-            back.lineTo(r.right(), r.bottom() - 2)
+            s = max(2, round(2 * dpr))
+            p.drawRoundedRect(QRectF(L + h, T + s + h, n - s - wp, n - s - wp), rad, rad)
+            back = QPainterPath(QPointF(L + s + h, T + h))
+            back.lineTo(L + n - h - rad, T + h)
+            back.quadTo(L + n - h, T + h, L + n - h, T + h + rad)
+            back.lineTo(L + n - h, T + n - s - h)
             p.drawPath(back)
         else:
-            cross = QPen(col, w * 1.3)
+            cross = QPen(col, wp * 1.15)
             cross.setCapStyle(Qt.FlatCap)
             p.setPen(cross)
-            p.drawLine(r.topLeft(), r.bottomRight())
-            p.drawLine(r.topRight(), r.bottomLeft())
+            p.drawLine(QPointF(L + 0.3, T + 0.3), QPointF(L + n - 0.3, T + n - 0.3))
+            p.drawLine(QPointF(L + n - 0.3, T + 0.3), QPointF(L + 0.3, T + n - 0.3))
 
 
 class TitleBar(QWidget):
@@ -6746,8 +6751,6 @@ class TitleBar(QWidget):
             b.set_style(name)
         self.cap_pad.setFixedWidth(3 if name == "mac" else 0)
         lay = self.layout()
-        pad = 0 if name == "mac" else CAPTION_PAD
-        lay.setContentsMargins(0, pad, pad, pad)
         order = (self.b_max, self.b_min, self.b_close) if name == "mac" else (self.b_min, self.b_max, self.b_close)
         for b in order:
             lay.removeWidget(b)
