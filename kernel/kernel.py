@@ -3961,10 +3961,8 @@ def site_name(url):
 class SourceLink(PathChip):
     """The download source as a small pill: a globe icon and the site's name. Clicking it copies the full URL and
     the 'Copied' bubble pops up. The pill and its text brighten slightly on hover. Its width fits its text."""
-    TEXT_LIFT = 0
     ICON = 14
     ICON_GAP = 7
-    HOVER_LIFT = 50
 
     def __init__(self):
         super().__init__("")
@@ -3997,8 +3995,8 @@ class SourceLink(PathChip):
         r = self.local_rect(self.width())
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + self.CHIP_WASH * h - self.CHIP_PRESS * self._press)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + self.CHIP_EDGE * h)), 1.0 / self.devicePixelRatioF()))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        tone = 150 + int(self.HOVER_LIFT * h)
+        p.drawPath(squircle(r, 8))
+        tone = int(138 + self.TEXT_LIFT * h)
         color = QColor(tone, tone, tone)
         d = float(self.ICON)
         icon = QRectF(self.PAD, (self.height() - d) / 2, d, d).adjusted(0.65, 0.65, -0.65, -0.65)
@@ -4018,7 +4016,7 @@ class SourceLink(PathChip):
             text = self.shorten(fm, max(room, 10))
         baseline = (self.height() - fm.height()) // 2 + fm.ascent()
         p.setPen(color)
-        p.setFont(self.bold)
+        p.setFont(self.font())
         p.drawText(int(x), baseline, text)
         p.restore()
         p.end()
