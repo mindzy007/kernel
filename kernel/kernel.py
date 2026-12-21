@@ -716,10 +716,20 @@ def steam_games():
     return games
 
 
+def same_folder(a, b):
+    return bool(a) and bool(b) and os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
 def collect_apps():
     merged = {apps.norm(a["name"]): a for a in installed_apps()}
     try:
         for game in steam_games():
+            link = re.compile(r"steam://uninstall/" + re.escape(game["appid"]) + r"(?!\d)", re.I)
+            twins = [k for k, a in merged.items() if link.search(a["command"]) or same_folder(a["location"], game["location"])]
+            if twins and game["name"].lower().startswith("appid_"):
+                game["name"] = merged[twins[0]]["name"]
+            for k in twins:
+                del merged[k]
             merged[apps.norm(game["name"])] = game
     except Exception:
         pass
