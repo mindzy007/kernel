@@ -2747,6 +2747,10 @@ class PathChip(QWidget):
     """Button-like chip: "Open in Explorer" plus the folder path. Fades a brighter fill in on hover."""
     clicked = Signal()
     PAD, GAP, H = 10, 10, 30
+    RADIUS = 8
+    FONT_PX = 13
+    TEXT_WEIGHT = QFont.DemiBold
+    TEXT_BASE = 138
     TEXT_LIFT = 34  # how much the text brightens on hover
     CHIP_WASH, CHIP_EDGE, CHIP_PRESS = 16, 10, 5
 
@@ -2755,7 +2759,8 @@ class PathChip(QWidget):
         self.path, self._hover, self._dim, self._press = path, 0.0, 0.0, 0.0
         self.fill_a, self.edge_a = (6, 10) if dark else (14, 14)
         f = QFont(self.font())
-        f.setPixelSize(13)
+        f.setPixelSize(self.FONT_PX)
+        f.setWeight(self.TEXT_WEIGHT)
         self.setFont(f)
         bold = QFont(f)
         bold.setWeight(QFont.Medium)
@@ -2892,10 +2897,10 @@ class PathChip(QWidget):
         r = self.local_rect(box_w)
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + self.CHIP_WASH * h - self.CHIP_PRESS * self._press)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + self.CHIP_EDGE * h)), 1.0 / self.devicePixelRatioF()))
-        p.drawPath(squircle(r, 8))
+        p.drawPath(squircle(r, self.RADIUS))
         if room > 20:
             p.setFont(self.font())
-            g = int(138 + self.TEXT_LIFT * h)
+            g = int(self.TEXT_BASE + self.TEXT_LIFT * h)
             p.setPen(QColor(g, g, g))
             baseline = (self.height() - fm.height()) // 2 + fm.ascent()
             p.drawText(int(self.PAD), baseline, text)
@@ -4005,8 +4010,8 @@ class SourceLink(PathChip):
         r = self.local_rect(self.width())
         p.setBrush(QColor(255, 255, 255, int(self.fill_a + self.CHIP_WASH * h - self.CHIP_PRESS * self._press)))
         p.setPen(QPen(QColor(255, 255, 255, int(self.edge_a + self.CHIP_EDGE * h)), 1.0 / self.devicePixelRatioF()))
-        p.drawPath(squircle(r, 8))
-        tone = int(138 + self.TEXT_LIFT * h)
+        p.drawPath(squircle(r, self.RADIUS))
+        tone = int(self.TEXT_BASE + self.TEXT_LIFT * h)
         color = QColor(tone, tone, tone)
         d = float(self.ICON)
         icon = QRectF(self.PAD, (self.height() - d) / 2, d, d).adjusted(0.65, 0.65, -0.65, -0.65)

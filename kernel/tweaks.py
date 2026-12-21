@@ -939,6 +939,7 @@ ACTIVE_CHECKS = {
         and _reg(HKLM, r"SOFTWARE\Policies\Microsoft\Windows\System", "EnableCdp") == 0,
     "t_recall": lambda: _reg(
         HKLM, r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis") == 1,
+    "t_hibernate": lambda: _hiberfil_size() == 0,
 }
 
 
@@ -1103,6 +1104,18 @@ def revert_tweak(fn, log):
         subprocess.Popen(["explorer.exe"], creationflags=NOWIN)
     elif name == "t_xbox":
         _xbox_values(True)
+    elif name == "t_hibernate":
+        log("Running: powercfg /h on")
+        out = run(["powercfg", "/h", "on"])
+        if out:
+            log(out[-300:])
+        size = _wait_hiberfil(True)
+        if not size:
+            raise RuntimeError("powercfg ran, but hiberfil.sys was not created. " + (out[-200:] if out else "Run as administrator."))
+        if size > 1:
+            log(f"Verified: hibernation is on. hiberfil.sys is using {_format_size(size)}.")
+        else:
+            log("Verified: hibernation is on.")
     elif name in IRREVERSIBLE or name in ("t_temp", "t_clear_start"):
         raise RuntimeError("This action does not have a safe automatic Windows default to restore.")
     else:
@@ -1323,6 +1336,57 @@ def _revert_nvidia_profile(log):
         os.remove(NVIDIA_MARKER)
 
 
+def _hiberfil_size(root=None):
+    root = root or (os.environ.get("SystemDrive", "C:") + "\\")
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.name.lower() == "hiberfil.sys":
+                    try:
+                        return entry.stat().st_size
+                    except OSError:
+                        return 1
+    except OSError:
+        return None
+    return 0
+
+
+def _wait_hiberfil(present, seconds=10):
+    end = time.monotonic() + seconds
+    while True:
+        size = _hiberfil_size()
+        if size is not None and bool(size) == present:
+            return size
+        if time.monotonic() >= end:
+            return size
+        time.sleep(0.5)
+
+
+def t_hibernate(log):
+    before = _hiberfil_size()
+    if before == 0:
+        log("Hibernation is already off: hiberfil.sys is not on the system drive.")
+        return
+    if before and before > 1:
+        log(f"Hibernation is on. hiberfil.sys is using {_format_size(before)}.")
+    else:
+        log("Hibernation is on.")
+    log("Running: powercfg /h off")
+    out = run(["powercfg", "/h", "off"])
+    if out:
+        log(out[-300:])
+    after = _wait_hiberfil(False)
+    if after is None:
+        raise RuntimeError("powercfg ran, but the system drive could not be read to confirm the result.")
+    if after:
+        raise RuntimeError("powercfg ran, but hiberfil.sys is still there. " + (out[-200:] if out else "Run as administrator."))
+    if before and before > 1:
+        log(f"Verified: hiberfil.sys is gone. {_format_size(before)} freed.")
+    else:
+        log("Verified: hiberfil.sys is gone.")
+    log("Hibernate and Fast Startup are now unavailable. Sleep still works.")
+
+
 ONE_SHOT = {"t_temp", "t_system_repair", "t_nvidia_cache"}
 ALWAYS_APPLY = {"t_nvidia_profile"}
 
@@ -1358,4 +1422,5 @@ TASKS = [
     ("Performance", "Disable Xbox Game Bar", "Disables Xbox Game Bar Overlay, Xbox accessibility control hints and Xbox capture", t_xbox),
     ("Storage", "Clear NVIDIA cache", "Safely clears temporary NVIDIA cache to fix game stutters. (Games may briefly stutter for 1\u20132 minutes during first launch while the GPU regenerates fresh shader files)", t_nvidia_cache),
     ("Storage", "System file repair & maintenance", "Checks and repairs Windows system files and cleans up old components.", t_system_repair),
+    ("System", "Disable hibernation", "Deletes hiberfil.sys to free disk space, often 10-20 GB. Hibernate and Fast Startup stop working while it is off; Sleep is unaffected", t_hibernate),
 ]
