@@ -4881,7 +4881,7 @@ class SystemIcon(QWidget):
     check for success, amber with an exclamation mark for a failure, grey with three dots while working. Changing
     state glides the colour, cross-fades the glyph and gives the squircle a small pop. Drawn on a 24-unit grid."""
     S, GRID, PAD = 20, 24.0, 4
-    COLORS = {None: (104, 104, 110), True: (48, 164, 92), False: (224, 158, 56)}
+    COLORS = {None: (104, 104, 110), True: (48, 164, 92), False: (224, 158, 56), "reverted": (64, 128, 214)}
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -4901,6 +4901,14 @@ class SystemIcon(QWidget):
         self.tick.lineTo(16.6, 8.8)
         self.stem = QRectF(11.0, 6.6, 2.0, 7.2)
         self.dot = QPointF(12.0, 17.0)
+        undo = QPainterPath()
+        undo.moveTo(3, 12)
+        undo.arcTo(QRectF(3, 3, 18, 18), 180, 315)
+        undo.lineTo(3, 8)
+        undo.moveTo(3, 3)
+        undo.lineTo(3, 8)
+        undo.lineTo(8, 8)
+        self.undo = QTransform().translate(12, 12).scale(0.66, 0.66).translate(-12, -12).map(undo)
         self.anim = QVariantAnimation(self)
         self.anim.setStartValue(0.0)
         self.anim.setEndValue(1.0)
@@ -4913,7 +4921,7 @@ class SystemIcon(QWidget):
         self.update()
 
     def set_ok(self, ok, animate=False):
-        """True: success. False: failure. None: still working."""
+        """True: success. False: failure. None: still working. "reverted": a change was undone."""
         if animate and ok != self.ok:
             self.prev, self.ok, self.t = self.ok, ok, 0.0
             self.anim.stop()
@@ -4932,6 +4940,10 @@ class SystemIcon(QWidget):
             p.setBrush(white)
             for x in (7.2, 12.0, 16.8):
                 p.drawEllipse(QPointF(x, 12.0), 1.5, 1.5)
+        elif state == "reverted":
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(white, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(self.undo)
         elif state:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(white, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -10181,7 +10193,7 @@ class Kernel(QWidget):
                     self.result_popup.show_text(head, note or self.tweak_title, False)
                 else:
                     head = "Applied" if targets == {True} else "Reverted" if targets == {False} else "Done"
-                    self.result_popup.show_text(head, self.tweak_title, True)
+                    self.result_popup.show_text(head, self.tweak_title, "reverted" if targets == {False} else True)
                 self.tweak_title = None
                 if self.tweak_queue:
                     QTimer.singleShot(700, self.run_queued)
