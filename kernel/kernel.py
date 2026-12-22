@@ -578,7 +578,7 @@ def health_summary(d):
     if d["warning"]:
         parts.append("Warning")
         warn = True
-    return "  ·  ".join(parts), f"({left}% drive health)", warn, "\n".join(tip)
+    return "  ·  ".join(parts), f"({left}% life remaining)", warn, "\n".join(tip)
 
 
 def usable_dir(path):
@@ -8884,7 +8884,7 @@ class Kernel(QWidget):
             if text:
                 parts.append(text)
             if life:
-                usage = f"{usage}  ·  {life}"
+                usage = f"{usage} {life}"
             sub, label = info["row"].sub, info["usage"]
             sub.setText("  ·  ".join(parts))
             label.setText(usage)
