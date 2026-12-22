@@ -4915,9 +4915,37 @@ class SystemIcon(QWidget):
         self.anim.setDuration(380)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.anim.valueChanged.connect(self.set_t)
+        self.phase = 0.0
+        self.wave = QVariantAnimation(self)
+        self.wave.setStartValue(0.0)
+        self.wave.setEndValue(1.0)
+        self.wave.setDuration(1100)
+        self.wave.setLoopCount(-1)
+        self.wave.valueChanged.connect(self.set_phase)
+
+    def set_phase(self, v):
+        self.phase = float(v)
+        self.update()
+
+    def sync_wave(self):
+        active = self.isVisible() and (self.ok is None or (self.prev is None and self.t < 1.0))
+        running = self.wave.state() == QAbstractAnimation.Running
+        if active and not running:
+            self.wave.start()
+        elif not active and running:
+            self.wave.stop()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.sync_wave()
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self.sync_wave()
 
     def set_t(self, v):
         self.t = float(v)
+        self.sync_wave()
         self.update()
 
     def set_ok(self, ok, animate=False):
@@ -4929,6 +4957,7 @@ class SystemIcon(QWidget):
         else:
             self.anim.stop()
             self.prev, self.ok, self.t = ok, ok, 1.0
+        self.sync_wave()
         self.update()
 
     def glyph(self, p, state, alpha):
@@ -4937,9 +4966,13 @@ class SystemIcon(QWidget):
         white = QColor(255, 255, 255, int(245 * min(alpha, 1.0)))
         if state is None:
             p.setPen(Qt.NoPen)
-            p.setBrush(white)
-            for x in (7.2, 12.0, 16.8):
-                p.drawEllipse(QPointF(x, 12.0), 1.5, 1.5)
+            for i, x in enumerate((7.2, 12.0, 16.8)):
+                w = (self.phase - i * 0.16) % 1.0
+                lift = math.sin(math.pi * w / 0.5) if w < 0.5 else 0.0
+                dot = QColor(white)
+                dot.setAlpha(int(white.alpha() * (0.55 + 0.45 * lift)))
+                p.setBrush(dot)
+                p.drawEllipse(QPointF(x, 12.0 - 2.4 * lift), 1.5, 1.5)
         elif state == "reverted":
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(white, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
