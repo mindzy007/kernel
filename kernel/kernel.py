@@ -960,7 +960,8 @@ class Config:
             self.legacy_display = (d["nvidia_gamma"], d["nvidia_contrast"])
         if isinstance(d.get("nvidia_displays"), dict):
             self.nvidia_displays = {
-                k: {"gamma": v["gamma"], "contrast": v["contrast"]}
+                k: {"gamma": v["gamma"], "contrast": v["contrast"],
+                    "brightness": v["brightness"] if contrast_ok(v.get("brightness")) else 50}
                 for k, v in d["nvidia_displays"].items()
                 if isinstance(k, str) and isinstance(v, dict)
                 and gamma_ok(v.get("gamma")) and contrast_ok(v.get("contrast"))}
@@ -4877,7 +4878,7 @@ class Panel(QFrame):
     def paint_surface(self, target):
         p = QPainter(target)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
         path = QPainterPath()
         path.addPath(squircle(r, 18))
         src = None
@@ -6526,6 +6527,23 @@ def parse_notes(markdown):
     return sections
 
 
+class FineSlider(QSlider):
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+        self.wheel_rest = 0
+
+    def wheelEvent(self, e):
+        if not self.isEnabled():
+            e.ignore()
+            return
+        delta = e.angleDelta()
+        self.wheel_rest += delta.y() or delta.x()
+        steps = int(self.wheel_rest / 120)
+        self.wheel_rest -= steps * 120
+        self.setValue(self.value() + steps)
+        e.accept()
+
+
 class NotesDialog(ConfirmDialog):
     PANEL_W = 460
     VIEW_MAX = 360
@@ -6552,6 +6570,24 @@ class NotesDialog(ConfirmDialog):
         SmoothScroller(self.scroll)
         self.notes_bar = IOSScrollBar(self.scroll, top=4, bottom=4, pill=(4, 6), strip=12)
         self.lay.insertWidget(2, self.scroll)
+        self.edge_fade = QGraphicsOpacityEffect(self.scroll.viewport())
+        self.edge_fade.setOpacity(1.0)
+        self.scroll.viewport().setGraphicsEffect(self.edge_fade)
+        bar = self.scroll.verticalScrollBar()
+        bar.valueChanged.connect(self.fade_edges)
+        bar.rangeChanged.connect(self.fade_edges)
+
+    def fade_edges(self, *_):
+        bar = self.scroll.verticalScrollBar()
+        height = max(1, self.scroll.viewport().height())
+        edge = min(0.45, 28 / height)
+        mask = QLinearGradient(0, 0, 0, height)
+        clear, solid = QColor(0, 0, 0, 0), QColor(0, 0, 0, 255)
+        mask.setColorAt(0.0, clear if bar.value() > bar.minimum() else solid)
+        mask.setColorAt(edge, solid)
+        mask.setColorAt(1.0 - edge, solid)
+        mask.setColorAt(1.0, clear if bar.value() < bar.maximum() else solid)
+        self.edge_fade.setOpacityMask(mask)
 
     def finish(self, accepted):
         super().finish(True)
@@ -6591,6 +6627,7 @@ class NotesDialog(ConfirmDialog):
         self.scroll.verticalScrollBar().setValue(0)
         self.ask(title, [], "", "Got it", on_close)
         self.ok_button.setFocus()
+        QTimer.singleShot(0, self.fade_edges)
 
 
 class SegmentedFilter(QWidget):
@@ -8238,7 +8275,7 @@ class Kernel(QWidget):
             row.right.addWidget(slider)
             page.add(row)
 
-        self.gamma_slider = QSlider(Qt.Horizontal)
+        self.gamma_slider = FineSlider()
         self.gamma_slider.setRange(40, 280)
         self.gamma_slider.setFixedWidth(220)
         self.gamma_value = QLabel()
@@ -8246,7 +8283,7 @@ class Kernel(QWidget):
         add_slider_row("Gamma", "Adjust the NVIDIA driver gamma correction",
                        self.gamma_value, self.gamma_input, self.gamma_slider)
 
-        self.contrast_slider = QSlider(Qt.Horizontal)
+        self.contrast_slider = FineSlider()
         self.contrast_slider.setRange(0, 100)
         self.contrast_slider.setFixedWidth(220)
         self.contrast_value = QLabel()
@@ -8254,7 +8291,15 @@ class Kernel(QWidget):
         add_slider_row("Contrast", "Adjust contrast through the NVIDIA driver",
                        self.contrast_value, self.contrast_input, self.contrast_slider)
 
-        self.vibrance_slider = QSlider(Qt.Horizontal)
+        self.brightness_slider = FineSlider()
+        self.brightness_slider.setRange(0, 100)
+        self.brightness_slider.setFixedWidth(220)
+        self.brightness_value = QLabel()
+        self.brightness_input = make_input()
+        add_slider_row("Brightness", "Adjust brightness through the NVIDIA driver",
+                       self.brightness_value, self.brightness_input, self.brightness_slider)
+
+        self.vibrance_slider = FineSlider()
         self.vibrance_slider.setFixedWidth(220)
         self.vibrance_value = QLabel()
         self.vibrance_input = make_input()
@@ -8269,6 +8314,9 @@ class Kernel(QWidget):
         self.vibrance_timer.timeout.connect(self.push_vibrance)
         self.gamma_slider.valueChanged.connect(self.queue_gamma_contrast)
         self.contrast_slider.valueChanged.connect(self.queue_gamma_contrast)
+        self.brightness_slider.valueChanged.connect(self.queue_gamma_contrast)
+        self.brightness_slider.sliderReleased.connect(lambda: self.gamma_contrast_timer.start(0))
+        self.brightness_input.editingFinished.connect(self.brightness_input_changed)
         self.vibrance_slider.valueChanged.connect(self.queue_vibrance)
         self.gamma_slider.sliderReleased.connect(lambda: self.gamma_contrast_timer.start(0))
         self.contrast_slider.sliderReleased.connect(lambda: self.gamma_contrast_timer.start(0))
@@ -8312,11 +8360,11 @@ class Kernel(QWidget):
             return
         for name in control.display_names:
             saved = self.cfg.nvidia_displays.get(self.display_key(name))
-            if not saved or (saved["gamma"], saved["contrast"]) == (100, 50):
+            if not saved or (saved["gamma"], saved["contrast"], saved.get("brightness", 50)) == (100, 50, 50):
                 continue
             if control.select(name):
                 try:
-                    control.set_gamma_contrast(saved["gamma"] / 100, saved["contrast"])
+                    control.set_gamma_contrast(saved["gamma"] / 100, saved["contrast"], saved.get("brightness", 50))
                 except display_controls.DisplayError as ex:
                     self.logged.emit(f"NVIDIA display adjustment failed for {name}: {ex}")
 
@@ -8329,7 +8377,7 @@ class Kernel(QWidget):
         if control is None:
             status = f"NVIDIA display controls are unavailable: {self.nvidia_error}"
         elif not supported:
-            status = ("This display is not connected to an NVIDIA output, so gamma, contrast and "
+            status = ("This display is not connected to an NVIDIA output, so gamma, contrast, brightness and "
                       "digital vibrance can't be changed for it.")
         else:
             status = ("Settings are applied through the NVIDIA driver; the NVIDIA App is not required. "
@@ -8345,7 +8393,7 @@ class Kernel(QWidget):
             if state is None:
                 saved = self.cfg.nvidia_displays.get(key, {})
                 state = {"gamma": saved.get("gamma", 100), "contrast": saved.get("contrast", 50),
-                         "vibrance": None}
+                         "brightness": saved.get("brightness", 50), "vibrance": None}
                 self.display_applied[key] = state
             if vibrance_ok:
                 try:
@@ -8361,7 +8409,8 @@ class Kernel(QWidget):
                 status += " NVIDIA digital-vibrance control is unavailable."
 
         self.display_status.setText(status)
-        for widget in (self.gamma_slider, self.gamma_input, self.contrast_slider, self.contrast_input):
+        for widget in (self.gamma_slider, self.gamma_input, self.contrast_slider, self.contrast_input,
+                       self.brightness_slider, self.brightness_input):
             widget.setEnabled(bool(gamma_ok))
         for widget in (self.vibrance_slider, self.vibrance_input):
             widget.setEnabled(bool(vibrance_ok))
@@ -8370,23 +8419,26 @@ class Kernel(QWidget):
         self.set_display_controls(
             state["gamma"] if gamma_ok else None,
             state["contrast"] if gamma_ok else None,
+            state["brightness"] if gamma_ok else None,
             state["vibrance"] if vibrance_ok else None)
 
-    def set_display_controls(self, gamma, contrast, vibrance):
+    def set_display_controls(self, gamma, contrast, brightness, vibrance):
         """Move the sliders without triggering a live preview; None shows a control as unavailable."""
-        sliders = (self.gamma_slider, self.contrast_slider, self.vibrance_slider)
+        sliders = (self.gamma_slider, self.contrast_slider, self.brightness_slider, self.vibrance_slider)
         for slider in sliders:
             slider.blockSignals(True)
         if gamma is not None:
             self.gamma_slider.setValue(gamma)
             self.contrast_slider.setValue(contrast)
+            self.brightness_slider.setValue(brightness)
         if vibrance is not None and self.vibrance_range:
             self.vibrance_slider.setRange(*self.vibrance_range)
             self.vibrance_slider.setValue(vibrance)
         for slider in sliders:
             slider.blockSignals(False)
         if gamma is None:
-            for label, edit in ((self.gamma_value, self.gamma_input), (self.contrast_value, self.contrast_input)):
+            for label, edit in ((self.gamma_value, self.gamma_input), (self.contrast_value, self.contrast_input),
+                                (self.brightness_value, self.brightness_input)):
                 label.setText("Unavailable")
                 edit.setText("")
         else:
@@ -8398,8 +8450,8 @@ class Kernel(QWidget):
             self.show_vibrance()
 
     def display_values(self):
-        """((gamma, contrast) or None, vibrance or None) currently shown for the selected display."""
-        gamma = ((self.gamma_slider.value(), self.contrast_slider.value())
+        """((gamma, contrast, brightness) or None, vibrance or None) currently shown for the selected display."""
+        gamma = ((self.gamma_slider.value(), self.contrast_slider.value(), self.brightness_slider.value())
                  if self.gamma_slider.isEnabled() else None)
         vibrance = (self.vibrance_slider.value()
                     if self.vibrance_slider.isEnabled() and self.vibrance_range else None)
@@ -8410,7 +8462,7 @@ class Kernel(QWidget):
         if state is None or self.nvidia_control is None:
             return False
         gamma, vibrance = self.display_values()
-        return bool((gamma is not None and gamma != (state["gamma"], state["contrast"]))
+        return bool((gamma is not None and gamma != (state["gamma"], state["contrast"], state["brightness"]))
                     or (vibrance is not None and vibrance != state["vibrance"]))
 
     def revert_display(self):
@@ -8425,8 +8477,8 @@ class Kernel(QWidget):
         if not control.select(self.current_display):
             return
         try:
-            if gamma is not None and gamma != (state["gamma"], state["contrast"]):
-                control.set_gamma_contrast(state["gamma"] / 100, state["contrast"])
+            if gamma is not None and gamma != (state["gamma"], state["contrast"], state["brightness"]):
+                control.set_gamma_contrast(state["gamma"] / 100, state["contrast"], state["brightness"])
             if vibrance is not None and vibrance != state["vibrance"]:
                 control.set_vibrance(state["vibrance"])
         except display_controls.DisplayError as ex:
@@ -8439,10 +8491,11 @@ class Kernel(QWidget):
         self.refresh_display_status()
 
     def reset_display_values(self):
-        """Preview gamma 1.00, contrast 50 and vibrance 50; Apply keeps them."""
+        """Preview gamma 1.00, contrast 50, brightness 50 and vibrance 50; Apply keeps them."""
         if self.gamma_slider.isEnabled():
             self.gamma_slider.setValue(100)
             self.contrast_slider.setValue(50)
+            self.brightness_slider.setValue(50)
         if self.vibrance_slider.isEnabled() and self.vibrance_range:
             low, high = self.vibrance_range
             self.vibrance_slider.setValue(max(low, min(high, 50)))
@@ -8459,8 +8512,8 @@ class Kernel(QWidget):
         key = self.display_key(self.current_display)
         state = self.display_applied[key]
         if gamma is not None:
-            state["gamma"], state["contrast"] = gamma
-            self.cfg.nvidia_displays[key] = {"gamma": gamma[0], "contrast": gamma[1]}
+            state["gamma"], state["contrast"], state["brightness"] = gamma
+            self.cfg.nvidia_displays[key] = {"gamma": gamma[0], "contrast": gamma[1], "brightness": gamma[2]}
         if vibrance is not None:
             state["vibrance"] = vibrance
         self.cfg.save()
@@ -8510,6 +8563,9 @@ class Kernel(QWidget):
         self.gamma_input.setText(f"{gamma / 100:.2f}")
         self.contrast_value.setText(f"{contrast}%")
         self.contrast_input.setText(str(contrast))
+        brightness = self.brightness_slider.value()
+        self.brightness_value.setText(f"{brightness}%")
+        self.brightness_input.setText(str(brightness))
 
     def show_vibrance(self):
         value = self.vibrance_slider.value()
@@ -8540,6 +8596,14 @@ class Kernel(QWidget):
         self.contrast_slider.setValue(max(0, min(100, value)))
         self.show_gamma_contrast()
 
+    def brightness_input_changed(self):
+        try:
+            value = int(self.brightness_input.text())
+        except ValueError:
+            value = self.brightness_slider.value()
+        self.brightness_slider.setValue(max(0, min(100, value)))
+        self.show_gamma_contrast()
+
     def vibrance_input_changed(self):
         if not self.vibrance_range:
             return
@@ -8555,9 +8619,11 @@ class Kernel(QWidget):
         if control is None or not self.gamma_slider.isEnabled() or not control.select(self.current_display):
             return
         try:
-            control.set_gamma_contrast(self.gamma_slider.value() / 100, self.contrast_slider.value())
+            control.set_gamma_contrast(self.gamma_slider.value() / 100, self.contrast_slider.value(),
+                                       self.brightness_slider.value())
         except display_controls.DisplayError as ex:
-            for widget in (self.gamma_slider, self.gamma_input, self.contrast_slider, self.contrast_input):
+            for widget in (self.gamma_slider, self.gamma_input, self.contrast_slider, self.contrast_input,
+                       self.brightness_slider, self.brightness_input):
                 widget.setEnabled(False)
             self.display_status.setText(f"NVIDIA gamma or contrast adjustment failed: {ex}")
             self.logged.emit(f"NVIDIA display adjustment failed: {ex}")

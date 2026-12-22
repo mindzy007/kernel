@@ -149,19 +149,22 @@ class NVIDIAControl:
         if status != 0:
             raise DisplayError(f"NVIDIA could not set digital vibrance (status {status}).")
 
-    def set_gamma_contrast(self, gamma, contrast):
+    def set_gamma_contrast(self, gamma, contrast, brightness=50):
         if self._set_gamma is None:
             raise UnsupportedDisplay("NVIDIA gamma-correction control is unavailable.")
         if not math.isfinite(gamma) or not 0.4 <= gamma <= 2.8:
             raise DisplayError("Gamma must be between 0.4 and 2.8.")
         if not 0 <= contrast <= 100:
             raise DisplayError("Contrast must be between 0 and 100.")
+        if not 0 <= brightness <= 100:
+            raise DisplayError("Brightness must be between 0 and 100.")
 
         data = GAMMA_CORRECTION_EX()
         data.version = ctypes.sizeof(data) | (1 << 16)
         data.unknown = 1
         contrast_curve = (80.0 + contrast / 100.0 * 40.0 - 100.0) / 100.0
         gamma_exponent = 1.0 / gamma
+        brightness_offset = (brightness - 50) / 250.0
         for index in range(1024):
             x = index / 1023.0
             value = ((contrast_curve + 1.0) * (x - 0.5)
@@ -169,6 +172,7 @@ class NVIDIAControl:
                      else (x - 0.5) / (1.0 - contrast_curve))
             value = min(1.0, max(0.0, value + 0.5))
             value = math.pow(value, gamma_exponent)
+            value = min(1.0, max(0.0, value + brightness_offset))
             channel_value = ctypes.c_float(value).value
             for channel in range(3):
                 data.gamma_ramp[index * 3 + channel] = channel_value
