@@ -6547,12 +6547,10 @@ class NotesDialog(ConfirmDialog):
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.viewport().setAutoFillBackground(False)
-        self.scroll.setStyleSheet(
-            "QScrollArea { background: transparent; }"
-            "QScrollBar:vertical { width: 8px; background: transparent; margin: 0; }"
-            "QScrollBar::handle:vertical { background: #3a3a3f; border-radius: 4px; min-height: 24px; }"
-            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
+        self.scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        SmoothScroller(self.scroll)
+        self.notes_bar = IOSScrollBar(self.scroll, top=4, bottom=4, pill=(4, 6), strip=12)
         self.lay.insertWidget(2, self.scroll)
 
     def finish(self, accepted):
@@ -6590,6 +6588,7 @@ class NotesDialog(ConfirmDialog):
         if height < 0:
             height = self.content.sizeHint().height()
         self.scroll.setFixedHeight(min(self.VIEW_MAX, room, height + 2))
+        self.scroll.verticalScrollBar().setValue(0)
         self.ask(title, [], "", "Got it", on_close)
         self.ok_button.setFocus()
 
