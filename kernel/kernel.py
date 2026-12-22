@@ -6544,6 +6544,52 @@ class FineSlider(QSlider):
         e.accept()
 
 
+class EdgeFade(QWidget):
+    SIZE = 40
+
+    def __init__(self, area, panel):
+        super().__init__(area)
+        self.area, self.panel = area, panel
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        bar = area.verticalScrollBar()
+        bar.valueChanged.connect(lambda *_: self.update())
+        bar.rangeChanged.connect(lambda *_: self.update())
+        area.installEventFilter(self)
+
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Resize:
+            self.setGeometry(self.area.rect())
+        return False
+
+    def paintEvent(self, _):
+        source = self.panel._cache
+        if source is None:
+            return
+        bar = self.area.verticalScrollBar()
+        above = min(1.0, (bar.value() - bar.minimum()) / self.SIZE)
+        below = min(1.0, (bar.maximum() - bar.value()) / self.SIZE)
+        dpr = self.devicePixelRatioF()
+        offset = self.mapTo(self.panel, QPoint(0, 0))
+        p = QPainter(self)
+        for strength, top, start, end in ((above, 0, self.SIZE, 0),
+                                          (below, self.height() - self.SIZE, 0, self.SIZE)):
+            if strength <= 0:
+                continue
+            strip = QPixmap(round(self.width() * dpr), round(self.SIZE * dpr))
+            strip.setDevicePixelRatio(dpr)
+            strip.fill(Qt.transparent)
+            q = QPainter(strip)
+            q.drawPixmap(QPointF(-offset.x(), -offset.y() - top), source)
+            mask = QLinearGradient(0, start, 0, end)
+            for step in range(9):
+                t = step / 8
+                mask.setColorAt(t, QColor(0, 0, 0, round(255 * strength * t * t * (3 - 2 * t))))
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.fillRect(QRectF(0, 0, self.width(), self.SIZE), mask)
+            q.end()
+            p.drawPixmap(0, top, strip)
+
+
 class NotesDialog(ConfirmDialog):
     PANEL_W = 460
     VIEW_MAX = 360
@@ -6568,26 +6614,9 @@ class NotesDialog(ConfirmDialog):
         self.scroll.setStyleSheet("QScrollArea { background: transparent; }")
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         SmoothScroller(self.scroll)
+        self.edge_fade = EdgeFade(self.scroll, self.panel)
         self.notes_bar = IOSScrollBar(self.scroll, top=4, bottom=4, pill=(4, 6), strip=12)
         self.lay.insertWidget(2, self.scroll)
-        self.edge_fade = QGraphicsOpacityEffect(self.scroll.viewport())
-        self.edge_fade.setOpacity(1.0)
-        self.scroll.viewport().setGraphicsEffect(self.edge_fade)
-        bar = self.scroll.verticalScrollBar()
-        bar.valueChanged.connect(self.fade_edges)
-        bar.rangeChanged.connect(self.fade_edges)
-
-    def fade_edges(self, *_):
-        bar = self.scroll.verticalScrollBar()
-        height = max(1, self.scroll.viewport().height())
-        edge = min(0.45, 28 / height)
-        mask = QLinearGradient(0, 0, 0, height)
-        clear, solid = QColor(0, 0, 0, 0), QColor(0, 0, 0, 255)
-        mask.setColorAt(0.0, clear if bar.value() > bar.minimum() else solid)
-        mask.setColorAt(edge, solid)
-        mask.setColorAt(1.0 - edge, solid)
-        mask.setColorAt(1.0, clear if bar.value() < bar.maximum() else solid)
-        self.edge_fade.setOpacityMask(mask)
 
     def finish(self, accepted):
         super().finish(True)
@@ -6627,7 +6656,6 @@ class NotesDialog(ConfirmDialog):
         self.scroll.verticalScrollBar().setValue(0)
         self.ask(title, [], "", "Got it", on_close)
         self.ok_button.setFocus()
-        QTimer.singleShot(0, self.fade_edges)
 
 
 class SegmentedFilter(QWidget):
