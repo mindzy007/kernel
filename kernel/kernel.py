@@ -50,6 +50,34 @@ DONATE_URL = "https://ko-fi.com/mindzy"
 GITHUB_USER = UPDATE_REPO.split("/")[0]
 GITHUB_URL = f"https://github.com/{GITHUB_USER}"
 SPONSORS_URL = f"https://github.com/sponsors/{GITHUB_USER}"
+
+
+def whats_new_arg():
+    if "--whats-new" not in sys.argv:
+        return None
+    at = sys.argv.index("--whats-new") + 1
+    value = sys.argv[at] if at < len(sys.argv) else ""
+    return "" if value.startswith("--") else value
+
+
+WHATS_NEW = whats_new_arg()
+
+
+def release_notes(allow_latest):
+    import urllib.request
+    from urllib.parse import quote
+    headers = {"User-Agent": "Kernel-Updater", "Accept": "application/vnd.github+json"}
+    base = f"https://api.github.com/repos/{UPDATE_REPO}/releases"
+    urls = [f"{base}/tags/{quote(tag)}" for tag in (f"v{VERSION}", str(VERSION))]
+    if allow_latest:
+        urls.append(f"{base}/latest")
+    for url in urls:
+        try:
+            with apps._open(urllib.request.Request(url, headers=headers), 8) as r:
+                return str(json.loads(r.read().decode("utf-8")).get("body") or "").strip()
+        except Exception:
+            continue
+    return None
 BUG_HINT = "A free GitHub account is needed to submit."
 SIDEBAR_BG = "#080808"
 BG, BORDER, TEXT, MUTED = "#0b0b0b", "#1a1a1a", "#ffffff", "#7a7a7a"
@@ -881,7 +909,8 @@ def harden_subprocess():
 
 
 def relaunch_as_admin():
-    args = "" if getattr(sys, "frozen", False) else f'"{os.path.abspath(__file__)}"'
+    extra = subprocess.list2cmdline(sys.argv[1:])
+    args = extra if getattr(sys, "frozen", False) else f'"{os.path.abspath(__file__)}" {extra}'.strip()
     ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, None, 1)
 
 
@@ -899,8 +928,9 @@ class Config:
         self.legacy_display = None
         self.win_size = None
         self.bug_times = []
+        self.seen_version = ""
         self.download_dir = os.path.join(os.path.expanduser("~"), "Downloads", "kernel")
-        self.load(self.path)
+        self.fresh = not self.load(self.path)
 
     def load(self, path):
         try:
@@ -914,6 +944,8 @@ class Config:
             self.applied = {}
         if isinstance(d.get("download_dir"), str) and d["download_dir"]:
             self.download_dir = d["download_dir"]
+        if isinstance(d.get("seen_version"), str):
+            self.seen_version = d["seen_version"]
         if isinstance(d.get("smooth_scroll"), bool):
             self.smooth_scroll = d["smooth_scroll"]
         if d.get("cpu_temp_mode") in ("average", "per_core"):
@@ -952,6 +984,7 @@ class Config:
                            "caption_style": self.caption_style,
                            "nvidia_displays": self.nvidia_displays,
                            "bug_times": self.bug_times,
+                           "seen_version": self.seen_version,
                            "window": self.win_size}, f, indent=2)
             return True
         except OSError:
@@ -6459,6 +6492,117 @@ class ConfirmDialog(QWidget):
             super().keyPressEvent(e)
 
 
+def clean_note(text):
+    text = re.sub(r"<[^>]+>", "", text)
+    previous = None
+    while previous != text:
+        previous = text
+        text = re.sub(r"!?\[([^\[\]]*)\]\([^)]*\)", r"\1", text)
+    return re.sub(r"\*\*|__|`", "", text).strip()
+
+
+def parse_notes(markdown):
+    sections, current, heading = [], None, ""
+    for raw in markdown.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if re.fullmatch(r"([-*_])\1{2,}", line.replace(" ", "")):
+            break
+        if re.fullmatch(r"\[?!\[[^\]]*\]\([^)]*\)\]?(\([^)]*\))?", line):
+            continue
+        head = re.match(r"#{1,6}\s*(.+)", line)
+        if head:
+            heading, current = clean_note(head.group(1)).rstrip(":"), None
+            continue
+        item = re.match(r"(?:[-*+]|\d+[.)])\s+(.+)", line)
+        text = clean_note(item.group(1) if item else line)
+        if not text:
+            continue
+        if current is None:
+            current = [heading, []]
+            sections.append(current)
+        current[1].append((bool(item), text))
+    return sections
+
+
+class NotesDialog(ConfirmDialog):
+    PANEL_W = 460
+    VIEW_MAX = 360
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.icon.hide()
+        self.body.hide()
+        self.cancel_button.hide()
+        self.holder = QWidget()
+        self.holder.setObjectName("notesHolder")
+        self.holder.setStyleSheet("#notesHolder { background: transparent; }")
+        self.content = QVBoxLayout(self.holder)
+        self.content.setContentsMargins(0, 0, 0, 0)
+        self.content.setSpacing(8)
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(self.holder)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.viewport().setAutoFillBackground(False)
+        self.scroll.setStyleSheet(
+            "QScrollArea { background: transparent; }"
+            "QScrollBar:vertical { width: 8px; background: transparent; margin: 0; }"
+            "QScrollBar::handle:vertical { background: #3a3a3f; border-radius: 4px; min-height: 24px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
+        self.lay.insertWidget(2, self.scroll)
+
+    def finish(self, accepted):
+        super().finish(True)
+
+    def build(self, sections):
+        _clear_layout(self.content)
+        for index, (heading, items) in enumerate(sections):
+            if index:
+                self.content.addSpacing(14)
+            if heading:
+                label = FlatLabel(heading, 15, TEXT)
+                label.setContentsMargins(2, 0, 0, 0)
+                self.content.addWidget(label)
+            chip = QFrame()
+            chip.setObjectName("noteChip")
+            chip.setStyleSheet("#noteChip { background: rgba(255, 255, 255, 14); border-radius: 10px; }")
+            lines = QVBoxLayout(chip)
+            lines.setContentsMargins(14, 12, 14, 12)
+            lines.setSpacing(9)
+            for bullet, text in items:
+                row = QHBoxLayout()
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(10)
+                if bullet:
+                    dot = QLabel()
+                    dot.setFixedSize(5, 5)
+                    dot.setStyleSheet("background: #8d8d93; border-radius: 2px;")
+                    column = QVBoxLayout()
+                    column.setContentsMargins(0, 0, 0, 0)
+                    column.addSpacing(7)
+                    column.addWidget(dot)
+                    column.addStretch(1)
+                    row.addLayout(column)
+                row.addWidget(FlatLabel(text, 14, TEXT), 1)
+                lines.addLayout(row)
+            self.content.addWidget(chip)
+
+    def show_notes(self, title, markdown, on_close):
+        self.build(parse_notes(markdown))
+        width = min(self.PANEL_W, self.parentWidget().width() - 48) - 48
+        room = max(120, self.parentWidget().height() - 240)
+        height = self.content.heightForWidth(width)
+        if height < 0:
+            height = self.content.sizeHint().height()
+        self.scroll.setFixedHeight(min(self.VIEW_MAX, room, height + 2))
+        self.ask(title, [], "", "Got it", on_close)
+        self.ok_button.setFocus()
+
+
 class SegmentedFilter(QWidget):
     """Filter switch in the same material as the dropdown: flat dark fill, 1px edge, a soft thumb that glides."""
     activated = Signal(int)
@@ -7527,6 +7671,7 @@ class Kernel(QWidget):
     app_removed = Signal(str)
     apps_sized = Signal(int, dict, bool)
     health_ready = Signal(dict)
+    notes_ready = Signal(object)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
     monitor_finished = Signal(int, str)
@@ -7731,6 +7876,9 @@ class Kernel(QWidget):
         self.popup_log.connect(self.on_popup_log)
         self.tweak_progress.connect(self.on_tweak_progress)
         self.confirm_dialog = ConfirmDialog(self)
+        self.notes_dialog = NotesDialog(self)
+        self.notes_manual = False
+        self.notes_ready.connect(self.show_whats_new)
         self.place_overlay()
 
     def current_scroll_area(self):
@@ -7783,6 +7931,8 @@ class Kernel(QWidget):
         if hasattr(self, "confirm_dialog"):
             self.confirm_dialog.setGeometry(0, 0, w, h)
             self.confirm_dialog.place()
+            self.notes_dialog.setGeometry(0, 0, w, h)
+            self.notes_dialog.place()
         if hasattr(self, "result_popup"):
             self.result_popup.place()
         pw = min(520, w - 48)
@@ -7876,7 +8026,9 @@ class Kernel(QWidget):
         self.place_overlay()
 
     def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape and self.confirm_dialog.isVisible():
+        if e.key() == Qt.Key_Escape and self.notes_dialog.isVisible():
+            self.notes_dialog.finish(True)
+        elif e.key() == Qt.Key_Escape and self.confirm_dialog.isVisible():
             self.confirm_dialog.finish(False)
         elif e.key() == Qt.Key_Escape and self.result_popup.isVisible():
             self.result_popup.dismiss()
@@ -9690,9 +9842,12 @@ class Kernel(QWidget):
         self.update_download.hide()
         self.update_button = Button("Check for updates")
         self.update_button.clicked.connect(self.check_for_updates)
+        self.notes_button = Button("Version info")
+        self.notes_button.clicked.connect(self.open_version_info)
         self.update_bar = UpdateBar()
         self.update_bar.hide()
         self.about_row.text_col.addWidget(self.update_bar, 0, Qt.AlignLeft)
+        self.about_row.right.addWidget(self.notes_button)
         self.about_row.right.addWidget(self.update_download)
         self.about_row.right.addWidget(self.update_button)
         self.update_checked.connect(self.show_update_result)
@@ -10266,6 +10421,58 @@ class Kernel(QWidget):
             for g in self.grips:
                 g.raise_()
 
+    def check_whats_new(self):
+        if WHATS_NEW is None:
+            if self.cfg.seen_version == VERSION:
+                return
+            current, seen = self.update_version(VERSION), self.update_version(self.cfg.seen_version)
+            if self.cfg.fresh or current is None or (seen and seen >= current):
+                self.mark_notes_seen()
+                return
+        threading.Thread(target=self.load_notes, daemon=True).start()
+
+    def load_notes(self):
+        if WHATS_NEW:
+            try:
+                with open(WHATS_NEW, encoding="utf-8") as f:
+                    text = f.read()
+            except OSError:
+                text = None
+        else:
+            text = release_notes(WHATS_NEW is not None)
+        self.notes_ready.emit(text)
+
+    def open_version_info(self):
+        if self.notes_manual:
+            return
+        self.notes_manual = True
+        self.notes_button.setEnabled(False)
+        threading.Thread(target=self.load_notes, daemon=True).start()
+
+    def show_whats_new(self, text):
+        manual, self.notes_manual = self.notes_manual, False
+        self.notes_button.setEnabled(True)
+        if text is None:
+            if not manual:
+                return
+            text = "Couldn't load the patch notes. Check your internet connection and try again."
+        elif not text.strip():
+            if not manual:
+                self.mark_notes_seen()
+                return
+            text = "No patch notes were published for this version."
+        self.notes_dialog.show_notes(f"What's New in {VERSION}", text, self.mark_notes_seen)
+        if hasattr(self, "titlebar"):
+            self.softedge.raise_()
+            self.titlebar.raise_()
+            for g in self.grips:
+                g.raise_()
+
+    def mark_notes_seen(self):
+        if WHATS_NEW is None:
+            self.cfg.seen_version = VERSION
+            self.cfg.save()
+
     def run_reverts(self, sel):
         self.run_operations([(name, fn, False) for name, fn in sel])
 
@@ -10421,6 +10628,7 @@ if __name__ == "__main__":
     _t2 = time.perf_counter()
     w.show()
     QTimer.singleShot(300, w.start_specs_scan)
+    QTimer.singleShot(1500, w.check_whats_new)
     if os.environ.get("KERNEL_PROFILE"):
         print(f"startup: build UI {_t1 - _t0:.2f}s, prewarm layout {_t2 - _t1:.2f}s, show {time.perf_counter() - _t2:.2f}s",
               file=sys.stderr)
