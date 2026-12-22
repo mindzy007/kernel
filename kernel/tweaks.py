@@ -1422,5 +1422,5 @@ TASKS = [
     ("Performance", "Disable Xbox Game Bar", "Disables Xbox Game Bar Overlay, Xbox accessibility control hints and Xbox capture", t_xbox),
     ("Storage", "Clear NVIDIA cache", "Safely clears temporary NVIDIA cache to fix game stutters. (Games may briefly stutter for 1\u20132 minutes during first launch while the GPU regenerates fresh shader files)", t_nvidia_cache),
     ("Storage", "System file repair & maintenance", "Checks and repairs Windows system files and cleans up old components.", t_system_repair),
-    ("Performance", "Disable hibernation", "Frees 10-20 GB by deleting hiberfil.sys. Turns off Hibernate and Fast Startup", t_hibernate),
+    ("Performance", "Disable hibernation", "Frees 10-20 GB by deleting hiberfil.sys, which also turns off Hibernate and Fast Startup", t_hibernate),
 ]

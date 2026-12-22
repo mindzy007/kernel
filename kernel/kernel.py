@@ -481,6 +481,106 @@ def windows_drives():
     return drives
 
 
+def parse_nvme_log(raw):
+    if len(raw) < 192:
+        return None
+
+    def counter(at):
+        return int.from_bytes(raw[at:at + 16], "little")
+    kelvin = int.from_bytes(raw[1:3], "little")
+    return {"warning": raw[0], "temp": kelvin - 273 if kelvin else None, "spare": raw[3], "spare_min": raw[4],
+            "used": raw[5], "written": counter(48) * 512000, "hours": counter(128), "unsafe": counter(144),
+            "media_errors": counter(160)}
+
+
+def nvme_health(root):
+    lib = ctypes.WinDLL("kernel32", use_last_error=True)
+    lib.CreateFileW.restype = wintypes.HANDLE
+    lib.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    lib.DeviceIoControl.restype = wintypes.BOOL
+    lib.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                    ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    lib.CloseHandle.argtypes = [wintypes.HANDLE]
+    invalid = wintypes.HANDLE(-1).value
+    got = wintypes.DWORD()
+    volume = lib.CreateFileW(f"\\\\.\\{root[:2]}", 0, 3, None, 3, 0, None)
+    if volume in (None, invalid):
+        return None
+    try:
+        number = (ctypes.c_ubyte * 12)()
+        if not lib.DeviceIoControl(volume, 0x2D1080, None, 0, number, 12, ctypes.byref(got), None):
+            return None
+        disk = int.from_bytes(bytes(number)[4:8], "little")
+    finally:
+        lib.CloseHandle(volume)
+    request = (50).to_bytes(4, "little") + (0).to_bytes(4, "little")
+    request += b"".join(v.to_bytes(4, "little") for v in (3, 2, 2, 0, 40, 512, 0, 0, 0, 0))
+    for access in (0, 0x80000000):
+        handle = lib.CreateFileW(f"\\\\.\\PhysicalDrive{disk}", access, 3, None, 3, 0, None)
+        if handle in (None, invalid):
+            continue
+        try:
+            buf = (ctypes.c_ubyte * 560).from_buffer_copy(request + bytes(560 - len(request)))
+            if not lib.DeviceIoControl(handle, 0x2D1400, buf, 560, buf, 560, ctypes.byref(got), None):
+                continue
+            data = bytes(buf)
+            start = 8 + int.from_bytes(data[24:28], "little")
+            info = parse_nvme_log(data[start:start + 512])
+            if info:
+                return info
+        finally:
+            lib.CloseHandle(handle)
+    return None
+
+
+def disk_health(roots):
+    out = {}
+    for root in roots:
+        try:
+            info = nvme_health(root)
+        except Exception:
+            info = None
+        if info:
+            out[root] = info
+    return out
+
+
+def powered_on(hours):
+    if hours < 48:
+        return f"{hours} hours"
+    if hours < 24 * 365:
+        return f"{hours // 24} days"
+    return f"{hours / 8760:.1f} years"
+
+
+def health_summary(d):
+    parts, tip, warn = [], [], False
+    temp = d.get("temp")
+    if temp:
+        parts.append(f"{temp} °C")
+        tip.append(f"Temperature: {temp} °C")
+        warn = warn or temp >= 70
+    left = max(0, 100 - d["used"])
+    tip.append(f"Life remaining: {left}%")
+    tip.append(f"Available spare: {d['spare']}%")
+    if d["written"]:
+        tip.append(f"Data written: {d['written'] / 1e12:.1f} TB")
+    if d["hours"]:
+        tip.append(f"Powered on: {powered_on(d['hours'])}")
+    tip.append(f"Unsafe shutdowns: {d['unsafe']}")
+    tip.append(f"Media errors: {d['media_errors']}")
+    if left <= 10 or d["spare"] < d["spare_min"]:
+        warn = True
+    if d["media_errors"] > 0:
+        parts.append("Errors reported")
+        warn = True
+    if d["warning"]:
+        parts.append("Warning")
+        warn = True
+    return "  ·  ".join(parts), f"({left}% drive health)", warn, "\n".join(tip)
+
+
 def usable_dir(path):
     if not path or not os.path.isdir(path) or not measurable(path):
         return False
@@ -7426,6 +7526,7 @@ class Kernel(QWidget):
     uninstall_done = Signal(object, str)
     app_removed = Signal(str)
     apps_sized = Signal(int, dict, bool)
+    health_ready = Signal(dict)
     monitor_sample = Signal(dict)
     monitor_error = Signal(str)
     monitor_finished = Signal(int, str)
@@ -8425,6 +8526,8 @@ class Kernel(QWidget):
         self.apps_expanded = False
         self.apps_anim = self.apps_extra = self.apps_more = None
         self.drive_rows = {}
+        self.drive_health, self.health_busy, self.health_stamp = {}, False, 0.0
+        self.health_ready.connect(self.on_drive_health)
         self.uninstalling = set()
         self.uninstall_buttons = {}
         self.install_seen = self.install_last = install_stamp()
@@ -8742,7 +8845,6 @@ class Kernel(QWidget):
                 usage = QLabel("")
                 usage.setObjectName("muted")
                 usage.setStyleSheet("font-size: 14px;")
-                usage.setFixedWidth(320)
                 meter = QWidget()
                 meter_lay = QVBoxLayout(meter)
                 meter_lay.setContentsMargins(0, 4, 0, 0)
@@ -8757,14 +8859,16 @@ class Kernel(QWidget):
                 manage.clicked.connect(lambda _=False, r=root: self.manage_drive(r))
                 row.right.addWidget(manage)
                 self.drive_box.addWidget(row)
-                self.drive_rows[root] = {"row": row, "bar": bar, "usage": usage}
+                self.drive_rows[root] = {"row": row, "bar": bar, "usage": usage, "kind": kind, "usage_base": ""}
         for root, label, free, total, kind in items:
             info = self.drive_rows[root]
-            info["row"].sub.setText(kind)
+            info["kind"] = kind
             used = max(0, total - free)
-            info["usage"].setText(f"{drive_size(used, total)} used of {drive_size(total)}")
+            info["usage_base"] = f"{drive_size(used, total)} used of {drive_size(total)}"
             info["bar"].setToolTip(f"{round(used / total * 100)}% used")
             info["bar"].set_value(total_fraction(total, free))
+        self.apply_drive_health()
+        self.load_drive_health()
         if changed:
             self.update_drive_filter(items)
         self.apps_gen += 1
@@ -8772,6 +8876,43 @@ class Kernel(QWidget):
             self.on_apps_sized(self.apps_gen, group_apps(roots, self.apps_flat), True)
             return
         threading.Thread(target=self.load_apps, args=(self.apps_gen, roots), daemon=True).start()
+
+    def apply_drive_health(self):
+        for root, info in self.drive_rows.items():
+            parts, usage = [info["kind"]], info["usage_base"]
+            text, life, warn, tip = health_summary(self.drive_health[root]) if root in self.drive_health else ("", "", False, "")
+            if text:
+                parts.append(text)
+            if life:
+                usage = f"{usage}  ·  {life}"
+            sub, label = info["row"].sub, info["usage"]
+            sub.setText("  ·  ".join(parts))
+            label.setText(usage)
+            sub.setToolTip(tip)
+            label.setToolTip(tip)
+            sub.setStyleSheet(f"color: {'#e09e38' if warn else '#b4b4b9'}; font-size: 13px;")
+            label.setStyleSheet("font-size: 14px;" + (" color: #e09e38;" if warn else ""))
+
+    def load_drive_health(self):
+        if self.health_busy or time.time() - self.health_stamp < 120:
+            return
+        self.health_busy = True
+        roots = list(self.drive_rows)
+
+        def work():
+            try:
+                data = disk_health(roots)
+            except Exception:
+                data = {}
+            self.health_ready.emit(data)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_drive_health(self, data):
+        self.health_busy = False
+        self.health_stamp = time.time()
+        if data:
+            self.drive_health = data
+            self.apply_drive_health()
 
     def load_apps(self, gen, roots):
         found = collect_apps()
