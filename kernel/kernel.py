@@ -6539,7 +6539,7 @@ class NotesDialog(ConfirmDialog):
         self.holder.setObjectName("notesHolder")
         self.holder.setStyleSheet("#notesHolder { background: transparent; }")
         self.content = QVBoxLayout(self.holder)
-        self.content.setContentsMargins(0, 0, 0, 0)
+        self.content.setContentsMargins(0, 0, 14, 0)
         self.content.setSpacing(8)
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.holder)
@@ -6562,34 +6562,25 @@ class NotesDialog(ConfirmDialog):
         _clear_layout(self.content)
         for index, (heading, items) in enumerate(sections):
             if index:
-                self.content.addSpacing(14)
+                self.content.addSpacing(12)
             if heading:
-                label = FlatLabel(heading, 15, TEXT)
-                label.setContentsMargins(2, 0, 0, 0)
-                self.content.addWidget(label)
-            chip = QFrame()
-            chip.setObjectName("noteChip")
-            chip.setStyleSheet("#noteChip { background: rgba(255, 255, 255, 14); border-radius: 10px; }")
-            lines = QVBoxLayout(chip)
-            lines.setContentsMargins(14, 12, 14, 12)
-            lines.setSpacing(9)
+                self.content.addWidget(FlatLabel(heading, 15, TEXT))
             for bullet, text in items:
                 row = QHBoxLayout()
                 row.setContentsMargins(0, 0, 0, 0)
                 row.setSpacing(10)
                 if bullet:
                     dot = QLabel()
-                    dot.setFixedSize(5, 5)
-                    dot.setStyleSheet("background: #8d8d93; border-radius: 2px;")
+                    dot.setFixedSize(4, 4)
+                    dot.setStyleSheet("background: #6c6c72; border-radius: 2px;")
                     column = QVBoxLayout()
-                    column.setContentsMargins(0, 0, 0, 0)
-                    column.addSpacing(7)
+                    column.setContentsMargins(2, 0, 0, 0)
+                    column.addSpacing(8)
                     column.addWidget(dot)
                     column.addStretch(1)
                     row.addLayout(column)
-                row.addWidget(FlatLabel(text, 14, TEXT), 1)
-                lines.addLayout(row)
-            self.content.addWidget(chip)
+                row.addWidget(FlatLabel(text, 14, "#c4c4c9"), 1)
+                self.content.addLayout(row)
 
     def show_notes(self, title, markdown, on_close):
         self.build(parse_notes(markdown))
@@ -9835,6 +9826,11 @@ class Kernel(QWidget):
         self.update_job = None
         self.update_serial, self.update_pending = 0, False
         self.about_row = Row("Kernel", f"Version {VERSION}")
+        self.update_note = ""
+        self.about_row.sub.setTextFormat(Qt.RichText)
+        self.about_row.sub.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self.about_row.sub.linkActivated.connect(lambda _: self.open_version_info())
+        self.refresh_version_line()
         self.update_installs = bool(getattr(sys, "frozen", False))
         self.update_label = "Update" if self.update_installs else "Download"
         self.update_download = Button(self.update_label)
@@ -9842,12 +9838,9 @@ class Kernel(QWidget):
         self.update_download.hide()
         self.update_button = Button("Check for updates")
         self.update_button.clicked.connect(self.check_for_updates)
-        self.notes_button = Button("Version info")
-        self.notes_button.clicked.connect(self.open_version_info)
         self.update_bar = UpdateBar()
         self.update_bar.hide()
         self.about_row.text_col.addWidget(self.update_bar, 0, Qt.AlignLeft)
-        self.about_row.right.addWidget(self.notes_button)
         self.about_row.right.addWidget(self.update_download)
         self.about_row.right.addWidget(self.update_button)
         self.update_checked.connect(self.show_update_result)
@@ -10105,7 +10098,14 @@ class Kernel(QWidget):
 
     def set_update_status(self, text, color=""):
         self.about_row.sub.setStyleSheet(f"color: {color};" if color else "")
-        self.about_row.sub.setText(f"Version {VERSION}  \u00b7  {text}")
+        self.update_note = text
+        self.refresh_version_line()
+
+    def refresh_version_line(self):
+        line = f'<a href="notes" style="color: #b4b4ba; text-decoration: underline;">Version {html.escape(str(VERSION))}</a>'
+        if self.update_note:
+            line += f"&nbsp; \u00b7 &nbsp;{html.escape(self.update_note)}"
+        self.about_row.sub.setText(line)
 
     def update_timed_out(self, serial):
         if serial == self.update_serial and self.update_pending:
@@ -10446,12 +10446,10 @@ class Kernel(QWidget):
         if self.notes_manual:
             return
         self.notes_manual = True
-        self.notes_button.setEnabled(False)
         threading.Thread(target=self.load_notes, daemon=True).start()
 
     def show_whats_new(self, text):
         manual, self.notes_manual = self.notes_manual, False
-        self.notes_button.setEnabled(True)
         if text is None:
             if not manual:
                 return
