@@ -4779,6 +4779,8 @@ class FlatLabel(QLabel):
     def __init__(self, text, size=13, color=MUTED):
         super().__init__(text)
         self._color = QColor(color)
+        self._cache = None
+        self._cache_key = None
         font = self.font()
         font.setPixelSize(size)
         font.setWeight(QFont.Medium)
@@ -4816,9 +4818,24 @@ class FlatLabel(QLabel):
         return QSize(10, self.heightForWidth(10 ** 6))
 
     def paintEvent(self, _):
+        if self.width() <= 0 or self.height() <= 0:
+            return
+        m = self.contentsMargins()
+        dpr = self.devicePixelRatioF()
+        key = (self.text(), self.width(), self.height(), dpr, self._color.rgba(), self.font().key(),
+               m.left(), m.top(), m.right())
+        if key != self._cache_key:
+            self._cache = QPixmap(round(self.width() * dpr), round(self.height() * dpr))
+            self._cache.setDevicePixelRatio(dpr)
+            self._cache.fill(Qt.transparent)
+            self.render_text(self._cache)
+            self._cache_key = key
+        QPainter(self).drawPixmap(0, 0, self._cache)
+
+    def render_text(self, target):
         m = self.contentsMargins()
         fm = QFontMetricsF(self.font())
-        p = QPainter(self)
+        p = QPainter(target)
         p.setRenderHint(QPainter.Antialiasing)
         pen = QPen(self._color, 0.35)
         pen.setJoinStyle(Qt.RoundJoin)
@@ -4828,6 +4845,7 @@ class FlatLabel(QLabel):
             path = QPainterPath()
             path.addText(QPointF(m.left(), m.top() + fm.ascent() + i * fm.lineSpacing()), self.font(), line)
             p.drawPath(path)
+        p.end()
 
 
 class Panel(QFrame):
@@ -6415,14 +6433,9 @@ class ConfirmDialog(QWidget):
             return
         self.title.setText(title)
         _clear_layout(self.names)
+        self.names.setContentsMargins(0, 12, 0, 2 if names else 6)
         for name in names:
-            chip = QFrame()
-            chip.setObjectName("nameChip")
-            chip.setStyleSheet("#nameChip { background: rgba(255, 255, 255, 14); border-radius: 10px; }")
-            cl = QVBoxLayout(chip)
-            cl.setContentsMargins(12, 9, 12, 9)
-            cl.addWidget(FlatLabel(name, 15, TEXT))
-            self.names.addWidget(chip)
+            self.names.addWidget(FlatLabel(name, 15, TEXT))
         self.body.setText(text)
         self.ok_button.setText(accept)
         self.fit_buttons()
@@ -6550,6 +6563,7 @@ class EdgeFade(QWidget):
     def __init__(self, area, panel):
         super().__init__(area)
         self.area, self.panel = area, panel
+        self.strips = {}
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         bar = area.verticalScrollBar()
         bar.valueChanged.connect(lambda *_: self.update())
@@ -6575,24 +6589,31 @@ class EdgeFade(QWidget):
                                           (below, self.height() - self.SIZE, 0, self.SIZE)):
             if strength <= 0:
                 continue
-            strip = QPixmap(round(self.width() * dpr), round(self.SIZE * dpr))
-            strip.setDevicePixelRatio(dpr)
-            strip.fill(Qt.transparent)
-            q = QPainter(strip)
-            q.drawPixmap(QPointF(-offset.x(), -offset.y() - top), source)
-            mask = QLinearGradient(0, start, 0, end)
-            for step in range(9):
-                t = step / 8
-                mask.setColorAt(t, QColor(0, 0, 0, round(255 * strength * t * t * (3 - 2 * t))))
-            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
-            q.fillRect(QRectF(0, 0, self.width(), self.SIZE), mask)
-            q.end()
-            p.drawPixmap(0, top, strip)
+            key = (source.cacheKey(), offset.x(), offset.y(), self.width(), top, dpr, round(strength * 20))
+            strip = self.strips.get(top == 0)
+            if strip is None or strip[0] != key:
+                strip = self.strips[top == 0] = (key, self.strip(source, offset, top, start, end, key[-1] / 20, dpr))
+            p.drawPixmap(0, top, strip[1])
+
+    def strip(self, source, offset, top, start, end, strength, dpr):
+        strip = QPixmap(round(self.width() * dpr), round(self.SIZE * dpr))
+        strip.setDevicePixelRatio(dpr)
+        strip.fill(Qt.transparent)
+        q = QPainter(strip)
+        q.drawPixmap(QPointF(-offset.x(), -offset.y() - top), source)
+        mask = QLinearGradient(0, start, 0, end)
+        for step in range(9):
+            t = step / 8
+            mask.setColorAt(t, QColor(0, 0, 0, round(255 * strength * t * t * (3 - 2 * t))))
+        q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        q.fillRect(QRectF(0, 0, self.width(), self.SIZE), mask)
+        q.end()
+        return strip
 
 
 class NotesDialog(ConfirmDialog):
-    PANEL_W = 460
-    VIEW_MAX = 360
+    PANEL_W = 560
+    VIEW_MAX = 520
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -6648,7 +6669,7 @@ class NotesDialog(ConfirmDialog):
     def show_notes(self, title, markdown, on_close):
         self.build(parse_notes(markdown))
         width = min(self.PANEL_W, self.parentWidget().width() - 48) - 48
-        room = max(120, self.parentWidget().height() - 240)
+        room = max(120, self.parentWidget().height() - 220)
         height = self.content.heightForWidth(width)
         if height < 0:
             height = self.content.sizeHint().height()
